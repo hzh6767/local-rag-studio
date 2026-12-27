@@ -1,6 +1,6 @@
 # Local RAG Studio 中文使用说明
 
-[下载单文件版](https://github.com/hzh6767/local-rag-studio/releases/tag/v1.1.0) · [多源搜索工具](https://github.com/hzh6767/ai-trend-portfolio/tree/master/skills/wide-web-search) · [检索测试与复测方法](retrieval.md)
+[下载单文件版](https://raw.githubusercontent.com/hzh6767/local-rag-studio/34137d1f3597d9be071e0abbcef2ce34ff0893aa/dist/Local-RAG-Studio-1.1.0.zip) · [本版说明](releases/v1.1.0.md) · [多源搜索工具](https://github.com/hzh6767/ai-trend-portfolio/tree/master/skills/wide-web-search) · [检索测试与复测方法](retrieval.md)
 
 这是一个在浏览器里运行的本地知识库。可以搜索自己的笔记，也可以在导入网页搜索记录后离线核对资料。程序会从原文或摘要中摘取相关句子，所有计算都在本地完成。
 

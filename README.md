@@ -1,6 +1,6 @@
 # Local RAG Studio
 
-[中文使用说明](docs/zh.md) · [Download](https://github.com/hzh6767/local-rag-studio/releases/tag/v1.1.0) · [Retrieval benchmark](docs/retrieval.md)
+[中文使用说明](docs/zh.md) · [Download](https://raw.githubusercontent.com/hzh6767/local-rag-studio/34137d1f3597d9be071e0abbcef2ce34ff0893aa/dist/Local-RAG-Studio-1.1.0.zip) · [Release notes](docs/releases/v1.1.0.md) · [Retrieval benchmark](docs/retrieval.md)
 
 A local-first retrieval-augmented generation workspace that runs entirely in the browser. Import text or Markdown documents, split them into overlapping chunks, build a searchable index, ask questions, inspect ranked evidence, and export the whole workspace as JSON.
 
@@ -26,7 +26,7 @@ Many RAG demos hide the important parts behind a hosted API. Local RAG Studio ma
 
 ## Run
 
-Download [Local RAG Studio 1.1.0](https://github.com/hzh6767/local-rag-studio/releases/tag/v1.1.0) and open the standalone HTML file. Alternatively, open `index.html` from the source directory with its four scripts beside it. No build step, server, account, dependency, telemetry, or API key is required.
+Download [Local RAG Studio 1.1.0](https://raw.githubusercontent.com/hzh6767/local-rag-studio/34137d1f3597d9be071e0abbcef2ce34ff0893aa/dist/Local-RAG-Studio-1.1.0.zip) and open the standalone HTML file. Alternatively, open `index.html` from the source directory with its four scripts beside it. No build step, server, account, dependency, telemetry, or API key is required.
 
 For a local HTTP server you can use any static server, for example:
 
