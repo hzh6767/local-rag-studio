@@ -18,7 +18,7 @@ Many RAG demos hide the important parts behind a hosted API. Local RAG Studio ma
 - Built-in evaluation set with hit-rate and mean reciprocal rank
 - Indexed-document explorer with document deletion
 - Workspace persistence in localStorage
-- JSON workspace export
+- JSON workspace export and import with document merging
 - Responsive keyboard-friendly interface
 
 ## Run
@@ -33,11 +33,19 @@ python -m http.server 8080
 
 Then open `http://localhost:8080`.
 
+## Restore or merge a workspace
+
+Use **Export JSON** to save your documents and retrieval settings. Choose **Import workspace** to load that export. An empty library adopts the saved settings. A library with existing documents keeps its settings and merges the incoming sources. Identical documents with the same ID are skipped. A different document with a conflicting ID gets a fresh ID.
+
+Use the drop area to index JSON as ordinary source text. Source files and pasted notes are limited to 500,000 characters each. Split a larger source into smaller files before adding it. The overlap control is limited to half the chunk size and at most 180 characters.
+
+Give pasted notes a title to distinguish their citations. Expand **Retrieval settings** to adjust the chunk and search controls. Select **Document Library → Inspect chunks** to page through a source. In an answer, select any citation to focus the supporting evidence. If the vector search finds candidates without matching words, the app shows the evidence separately and leaves the answer empty.
+
 ## Retrieval pipeline
 
 1. Files are decoded in the browser and normalized.
 2. Text is split into overlapping chunks on paragraph and sentence boundaries.
-3. Each chunk receives term-frequency statistics and a deterministic hashed vector.
+3. Each chunk receives Unicode search terms and a deterministic hashed vector. Chinese text is indexed by character and by adjacent pairs so short queries work inside longer sentences.
 4. Queries are scored with a weighted combination of lexical overlap and cosine similarity.
 5. The answer panel extracts the strongest supporting sentences and emits numbered citations.
 
@@ -51,8 +59,9 @@ If the browser cannot save a change, the workspace stays available in the curren
 
 ## Project structure
 
-- `index.html` — complete application, styling, local index, evaluation tools, and persistence
-- `rag-core.js` — pure retrieval core (tokenizing, hashing, vectors, chunk splitting, scoring), shared by the app and the tests
+- `index.html` — page structure and styling
+- `app.js` — document ingestion, indexing, evidence, evaluation and local persistence
+- `rag-core.js` — shared retrieval, sentence selection, workspace validation and merging
 - `tests/rag-core.test.js` — dependency-free tests for the retrieval core
 - `.github/workflows/ci.yml` — CI that runs `npm test` on Node.js 18
 - `README.md` — architecture and usage guide
