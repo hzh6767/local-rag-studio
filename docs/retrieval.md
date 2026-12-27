@@ -1,0 +1,51 @@
+# Measuring paragraph retrieval and cited passages
+
+## Method
+
+The benchmark uses the public development sets of [CMRC 2018](https://github.com/ymcui/cmrc2018) and [SQuAD 1.1](https://rajpurkar.github.io/SQuAD-explorer/). Download the files from their maintainers. The repository contains the evaluation program and aggregate measurements only.
+
+The two corpora are indexed separately. Each supplied context paragraph becomes one document. For each question we search all the paragraphs in that corpus. Context identifiers and answer strings are used for scoring only. The retrieval engine sees the question and document text. Every fifth article in the supplied order, starting at zero, was used for development. All remaining questions were held aside until the approach was selected. This is an internal split of public data.
+
+| Collection | Paragraphs | Chunks | Development questions | Held questions |
+| --- | ---: | ---: | ---: | ---: |
+| CMRC 2018 | 848 | 1,309 | 649 | 2,570 |
+| SQuAD 1.1 | 2,067 | 5,083 | 2,524 | 8,046 |
+
+Settings use 480 UTF-16 code units per chunk, 80 overlap, six retrieved chunks and a term coverage weight of 0.62. Each method can select up to four passages from the first six chunks. The old engine is from [4543463](https://github.com/hzh6767/local-rag-studio/commit/454346320a75b297a2baf25fa3cd58dae0b28691). The new engine uses a sparse TF-IDF index, weighted query coverage and context-aware passage selection.
+
+## Held questions
+
+The denominator of each count is the full question count for its language. MRR is mean reciprocal rank of the first chunk from the annotated paragraph, with zero for absence from the first six.
+
+| Measure | Chinese before | Chinese after | English before | English after |
+| --- | ---: | ---: | ---: | ---: |
+| Correct paragraph first | 2,321 | 2,492 | 5,412 | 6,257 |
+| Correct paragraph in first six | 2,504 | 2,557 | 6,760 | 7,385 |
+| MRR at six | 0.9322 | 0.9810 | 0.7356 | 0.8331 |
+| Cited the annotated paragraph | 2,487 | 2,534 | 6,531 | 6,964 |
+| Reference string in a passage from that paragraph | 2,163 | 2,281 | 6,012 | 6,522 |
+| Cited only other paragraphs | 83 | 28 | 1,512 | 888 |
+| No passage selected | 0 | 8 | 3 | 194 |
+
+The reference-string check ignores case, differences in whitespace and Unicode compatibility forms. It looks for any annotated answer as a substring in a cited sentence from the expected paragraph. A short string can appear by chance. The sentence may be incomplete, and another paragraph may be equally valid. Review passages in context before using them as evidence.
+
+The new selection rule leaves more questions without automatic quotes. Users can still inspect all matching chunks. The datasets have answerable questions, so these results do not measure rejection of unanswerable requests or general web coverage.
+
+## Reproduce
+
+Use Node.js 18 or newer. The measurements above used Node.js 24.22.3. Download [cmrc2018_dev.json](https://raw.githubusercontent.com/ymcui/cmrc2018/master/squad-style-data/cmrc2018_dev.json) and [dev-v1.1.json](https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json) locally. The tool accepts absolute paths and makes no requests.
+
+~~~sh
+node scripts/measure.cjs /path/to/cmrc2018_dev.json held
+node scripts/measure.cjs /path/to/dev-v1.1.json held
+git show 454346320a75b297a2baf25fa3cd58dae0b28691:rag-core.js > /tmp/previous-rag-core.cjs
+node scripts/measure.cjs /path/to/cmrc2018_dev.json held /tmp/previous-rag-core.cjs
+node scripts/measure.cjs /path/to/dev-v1.1.json held /tmp/previous-rag-core.cjs
+~~~
+
+The optional last argument loads executable JavaScript from that path. Only compare trusted local code. Replacing `held` with `explore` selects development questions. Use `all` for the whole collection. Runtime depends on the machine and current load.
+
+| Input | SHA-256 |
+| --- | --- |
+| cmrc2018_dev.json | `e9ff74231f05c230c6fa88b84441ee334d97234cbb610991cd94b82db00c7f1f` |
+| dev-v1.1.json | `95aa6a52d5d6a735563366753ca50492a658031da74f301ac5238b03966972c9` |

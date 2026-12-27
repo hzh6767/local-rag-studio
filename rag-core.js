@@ -15,9 +15,10 @@ function terms(text) {
   const result = [];
   const runs =
     text
-      .normalize('NFC')
+      .normalize('NFKC')
       .toLowerCase()
-      .match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}\p{M}])+/gu) || [];
+      .match(/\p{Script=Han}+|\p{N}+(?:\.\p{N}+)+|(?:(?!\p{Script=Han})[\p{L}\p{N}\p{M}])+/gu) ||
+    [];
   for (const run of runs) {
     if (/\p{Script=Han}/u.test(run)) {
       // Include individual characters for short searches and adjacent pairs
@@ -117,9 +118,57 @@ function splitText(text, chunkSize, overlap = 0) {
   return parts;
 }
 
+// Keep fillers out of the lexical score. Han pairs carry more context than
+// isolated characters, but a one-character search is valid on its own.
+const questionWords = new Set(
+  'can could did have i many me please should tell who will would'.split(' '),
+);
+function focusTerms(query) {
+  const content = query
+    .replace(
+      /请问|告诉我|我想知道|什么时候|是什么|有什么|怎么样|多少钱|为什么|多少|如何|怎么|哪里|哪儿|几点钟?|几个|是否|我们|你们|关于/gu,
+      ' ',
+    )
+    .replace(/[的了呢吗吧是在]/gu, ' ');
+  const pieces = [...new Set(terms(content).filter((word) => !questionWords.has(word)))];
+  const strong = pieces.filter((word) => !/^\p{Script=Han}$/u.test(word));
+  if (strong.length) return strong;
+  return pieces.length ? pieces : [...new Set(terms(query))];
+}
+
+function normalized(text) {
+  return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
+}
 function prepareQuery(query) {
-  const tokens = terms(query);
-  return { tokens, vector: vectorFromTerms(tokens) };
+  const phrases = [...query.matchAll(/"([^"]+)"|“([^”]+)”/gu)]
+    .map((m) => normalized(m[1] || m[2]))
+    .filter(Boolean);
+  // A query made up solely of an ISO date should match the complete date.
+  if (/^\d{4}-\d{2}-\d{2}$/u.test(query.trim())) phrases.push(query.trim());
+  const tokens = focusTerms(query);
+  return { tokens, vector: vectorFromTerms(terms(query)), phrases };
+}
+
+function containsPhrases(text, phrases) {
+  if (!phrases.length) return true;
+  const value = normalized(text);
+  const word = (ch) => Boolean(ch && /[\p{L}\p{N}\p{M}_]/u.test(ch) && !/\p{Script=Han}/u.test(ch));
+  return phrases.every((phrase) => {
+    let index = value.indexOf(phrase);
+    while (index >= 0) {
+      const before = value[index - 1];
+      const after = value[index + phrase.length];
+      if (!(word(phrase[0]) && word(before)) && !(word(phrase[phrase.length - 1]) && word(after)))
+        return true;
+      index = value.indexOf(phrase, index + 1);
+    }
+    return false;
+  });
+}
+
+function blend(lexical, semantic, lexicalWeight) {
+  const w = Math.max(0, Math.min(1, lexicalWeight));
+  return Math.min(1, w * lexical + (1 - w) * semantic);
 }
 
 function scoreChunk(query, chunkTerms, chunkVector, lexicalWeight) {
@@ -127,27 +176,139 @@ function scoreChunk(query, chunkTerms, chunkVector, lexicalWeight) {
   const q = prepared.tokens;
   const overlap = q.reduce((n, t) => n + (chunkTerms.includes(t) ? 1 : 0), 0);
   const lexical = q.length ? overlap / q.length : 0;
-  const semantic = cosine(prepared.vector, chunkVector);
-  const w = Math.max(0, Math.min(1, lexicalWeight));
-  return Math.min(1, w * lexical + (1 - w) * semantic);
+  return blend(lexical, cosine(prepared.vector, chunkVector), lexicalWeight);
 }
 
-// Keep the link to the actual source while ranking individual sentences.
-// Overlap may put the same sentence in two chunks.
-function excerpts(query, hits, limit = 4) {
-  const wanted = new Set(terms(query));
-  const seen = new Set();
-  const candidates = [];
-  hits.forEach((hit, rank) => {
-    for (const raw of hit.text.split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/u)) {
-      const sentence = raw.trim();
-      if (!sentence || seen.has(sentence)) continue;
-      seen.add(sentence);
-      const matches = [...new Set(terms(sentence))].filter((term) => wanted.has(term)).length;
-      if (matches) candidates.push({ sentence, rank, matches });
+// Each posting carries one exact term frequency per chunk. Only matching
+// postings contribute to the weighted coverage and sparse TF-IDF cosine.
+function retrievalIndex(chunks) {
+  const postings = new Map();
+  const norms = new Float64Array(chunks.length);
+  const idf = (frequency) => 1 + Math.log((chunks.length + 1) / (frequency + 1));
+  chunks.forEach(({ text }, index) => {
+    const counts = new Map();
+    for (const term of terms(text)) counts.set(term, (counts.get(term) || 0) + 1);
+    for (const [term, frequency] of counts) {
+      if (!postings.has(term)) postings.set(term, []);
+      postings.get(term).push(index, 1 + Math.log(frequency));
     }
   });
-  return candidates.sort((a, b) => b.matches - a.matches || a.rank - b.rank).slice(0, limit);
+  for (const list of postings.values()) {
+    const rarity = idf(list.length / 2);
+    for (let j = 0; j < list.length; j += 2) {
+      const value = list[j + 1] * rarity;
+      list[j + 1] = value;
+      norms[list[j]] += value * value;
+    }
+  }
+  function search(query, lexicalWeight = 0.62) {
+    const { tokens, phrases } = prepareQuery(query);
+    if (!tokens.length && !phrases.length) return { total: 0, page: () => [] };
+    const overlap = new Float64Array(chunks.length);
+    const dot = new Float64Array(chunks.length);
+    let total = 0;
+    let squared = 0;
+    for (const token of tokens) {
+      const list = postings.get(token) || [];
+      const weight = idf(list.length / 2);
+      total += weight;
+      squared += weight * weight;
+      for (let j = 0; j < list.length; j += 2) {
+        overlap[list[j]] += weight;
+        dot[list[j]] += list[j + 1] * weight;
+      }
+    }
+    const matches = [];
+    chunks.forEach((chunk, index) => {
+      if (!overlap[index] && !phrases.length) return;
+      if (!containsPhrases(chunk.text, phrases)) return;
+      const lexical = total ? overlap[index] / total : 0;
+      const similarity = dot[index] / (Math.sqrt(squared * norms[index]) || 1);
+      const score = blend(lexical, similarity, lexicalWeight);
+      if (score > 0 || phrases.length) matches.push({ index, score, lexical, similarity });
+    });
+    matches.sort((a, b) => b.score - a.score || a.index - b.index);
+    return {
+      total: matches.length,
+      page(offset = 0, limit = 6) {
+        if (
+          !Number.isSafeInteger(offset) ||
+          offset < 0 ||
+          !Number.isSafeInteger(limit) ||
+          limit < 0
+        )
+          throw new RangeError('Use a nonnegative offset and page size');
+        return matches
+          .slice(offset, offset + limit)
+          .map(({ index, ...metrics }) => ({ ...chunks[index], ...metrics }));
+      },
+    };
+  }
+  function retrieve(query, lexicalWeight, limit) {
+    return search(query, lexicalWeight).page(0, limit);
+  }
+  return { retrieve, search };
+}
+
+// Only quote text that contains a query term. Use the containing chunk as
+// context for partial matches so that short follow-up sentences survive.
+function excerpts(query, hits, limit = 4) {
+  const { tokens, phrases } = prepareQuery(query);
+  const wanted = new Set(tokens);
+  const needed = Math.min(3, Math.ceil(wanted.size / 3));
+  const han = new Set(
+    terms(query).filter(
+      (term) =>
+        /^\p{Script=Han}$/u.test(term) &&
+        !'的了个吗是在哪么有这谁为什么人时几和到中与多'.includes(term),
+    ),
+  );
+  const context = han.size >= 3;
+  const strongest = hits[0]?.lexical || 0;
+  const candidates = [];
+  const leader = hits[0]?.score || 0;
+  hits.forEach((hit, rank) => {
+    const coverage = hit.lexical ?? 1;
+    const relative = leader > 0 ? hit.score / leader : 1;
+    if (!phrases.length && (coverage < 0.18 || relative < 0.44)) return;
+    for (const raw of hit.text.split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/u)) {
+      const sentence = raw.trim();
+      if (!sentence || !containsPhrases(sentence, phrases)) continue;
+      const found = new Set(terms(sentence));
+      const matches = [...wanted].filter((term) => found.has(term)).length;
+      const singles = context ? [...han].filter((term) => found.has(term)).length : 0;
+      if (!matches && !phrases.length && !(context && coverage >= 0.4 && singles >= 3)) continue;
+      if (!phrases.length && wanted.size >= 3 && matches < 2 && coverage < 0.4 && singles < 3)
+        continue;
+      if (
+        !phrases.length &&
+        matches < needed &&
+        coverage < 0.48 &&
+        !(context && relative > 0.7 && singles >= 2)
+      )
+        continue;
+      if (!phrases.length && strongest >= 0.85 && coverage < 0.52 && relative < 0.65 && matches < 2)
+        continue;
+      const strength =
+        matches / Math.max(wanted.size, 1) +
+        0.6 * coverage +
+        0.45 * relative +
+        (context ? (0.5 * singles) / han.size : 0);
+      candidates.push({ sentence, rank, matches, strength });
+    }
+  });
+  candidates.sort((a, b) => b.strength - a.strength || a.rank - b.rank);
+  const seen = new Set();
+  const best = candidates[0]?.strength || 0;
+  const selected = [];
+  for (const { sentence, rank, matches, strength } of candidates) {
+    if (strength < 0.4 * best || selected.length >= limit) break;
+    const key = normalized(sentence);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    selected.push({ sentence, rank, matches });
+  }
+  return selected;
 }
 
 function normalizeSettings(raw = {}) {
@@ -256,6 +417,7 @@ const api = {
   cosine,
   splitText,
   prepareQuery,
+  retrievalIndex,
   scoreChunk,
   excerpts,
   normalizeSettings,

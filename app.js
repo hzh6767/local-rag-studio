@@ -13,6 +13,8 @@
     hasEvaluated: false,
   };
   const index = new Map();
+  const inspections = new Map();
+  let library = core.retrievalIndex([]);
   let noticeTimer;
 
   function element(tag, text, className) {
@@ -97,13 +99,16 @@
     index.clear();
     const { chunkSize, overlap } = state.settings;
     for (const doc of state.docs) {
-      const chunks = core.splitText(doc.text, chunkSize, overlap).map((text, position) => {
-        const terms = core.terms(text);
-        return { name: doc.name, position, text, terms, vector: core.vectorFromTerms(terms) };
-      });
+      const chunks = core.splitText(doc.text, chunkSize, overlap).map((text, position) => ({
+        documentId: doc.id,
+        name: doc.name,
+        position,
+        text,
+      }));
       index.set(doc.id, chunks);
     }
     state.chunks = [...index.values()].flat();
+    library = core.retrievalIndex(state.chunks);
     renderDocs();
     $('#chunk-count').textContent = state.chunks.length;
     refreshResults();
@@ -145,7 +150,7 @@
     else if (incoming.length) notice('Indexed ' + incoming.length + ' file(s).');
   }
 
-  function chunkViewer(chunks) {
+  function chunkViewer(id, chunks) {
     const details = element('details');
     const summary = element('summary', 'Inspect chunks');
     const content = element('p', '', 'chunk-view');
@@ -165,12 +170,20 @@
       if (details.open) show(page);
       else content.textContent = '';
     });
+    inspections.set(id, (position) => {
+      $('[data-view="library"]').click();
+      details.open = true;
+      show(position);
+      summary.focus();
+      summary.scrollIntoView({ block: 'center' });
+    });
     controls.append(previous, counter, next);
     details.append(summary, content, controls);
     return details;
   }
 
   function renderDocs() {
+    inspections.clear();
     for (const box of [$('#docs'), $('#library-docs')]) {
       box.replaceChildren();
       if (!state.docs.length) box.append(element('p', 'No documents indexed yet.', 'empty'));
@@ -188,7 +201,7 @@
               ' chars',
           ),
         );
-        if (box.id === 'library-docs' && chunks.length) info.append(chunkViewer(chunks));
+        if (box.id === 'library-docs' && chunks.length) info.append(chunkViewer(doc.id, chunks));
         const remove = action(
           'Remove',
           () => {
@@ -205,58 +218,119 @@
     }
   }
 
-  function retrieve(query) {
-    const prepared = core.prepareQuery(query);
-    const { lexicalWeight, topK } = state.settings;
-    return state.chunks
-      .map((chunk) => ({
-        ...chunk,
-        score: core.scoreChunk(prepared, chunk.terms, chunk.vector, lexicalWeight),
-      }))
-      .filter((hit) => hit.score > 0.02)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, topK);
+  function evidenceText(text, excerpts) {
+    const p = element('p');
+    let cursor = 0;
+    const quotes = excerpts
+      .map(({ sentence }) => ({ sentence, start: text.indexOf(sentence) }))
+      .sort((a, b) => a.start - b.start);
+    for (const { sentence, start } of quotes) {
+      if (start < cursor) continue;
+      p.append(text.slice(cursor, start), element('mark', sentence));
+      cursor = start + sentence.length;
+    }
+    p.append(text.slice(cursor));
+    return p;
   }
 
-  function renderHits(hits) {
+  function renderHits(results, excerpts) {
     const box = $('#hits');
-    box.replaceChildren();
-    if (!hits.length)
-      box.append(element('p', 'No matching evidence. Try a broader question.', 'empty'));
-    hits.forEach((hit, rank) => {
-      const article = element('article', undefined, 'hit');
-      article.id = 'evidence-' + rank;
-      article.tabIndex = -1;
-      const header = element('header');
-      header.append(
-        element('strong', '[' + (rank + 1) + '] ' + hit.name + ' · chunk ' + (hit.position + 1)),
-        element('span', (hit.score * 100).toFixed(1) + '%'),
+    const size = state.settings.topK;
+    const previous = $('#previous-page');
+    const next = $('#next-page');
+    let offset = 0;
+    function show(start) {
+      offset = start;
+      const hits = results.page(start, size);
+      previous.disabled = start === 0;
+      next.disabled = start + hits.length >= results.total;
+      $('#evidence-pages').hidden = results.total <= size;
+      $('#match-count').textContent = results.total
+        ? start + 1 + '–' + (start + hits.length) + ' of ' + results.total + ' matching chunks'
+        : '0 matching chunks';
+      box.replaceChildren();
+      if (!hits.length)
+        box.append(element('p', 'No matching evidence. Try a broader question.', 'empty'));
+      hits.forEach((hit, index) => {
+        const rank = start + index;
+        const article = element('article', undefined, 'hit');
+        article.id = 'evidence-' + rank;
+        article.tabIndex = -1;
+        const header = element('header');
+        header.append(
+          element('strong', '[' + (rank + 1) + '] ' + hit.name + ' · chunk ' + (hit.position + 1)),
+          element('span', 'Score ' + hit.score.toFixed(3)),
+        );
+        const scores = element(
+          'div',
+          'Term coverage ' +
+            Math.round(hit.lexical * 100) +
+            '% · TF-IDF cosine ' +
+            hit.similarity.toFixed(3),
+          'small',
+        );
+        const context = action(
+          'Inspect in library',
+          () => inspections.get(hit.documentId)?.(hit.position),
+          'context',
+        );
+        article.append(
+          header,
+          scores,
+          evidenceText(
+            hit.text,
+            excerpts.filter((e) => e.rank === rank),
+          ),
+          context,
+        );
+        box.append(article);
+      });
+      box.scrollTop = 0;
+    }
+    previous.onclick = () => {
+      show(Math.max(0, offset - size));
+      if (previous.disabled) next.focus();
+    };
+    next.onclick = () => {
+      if (offset + size < results.total) show(offset + size);
+      if (next.disabled) previous.focus();
+    };
+    show(0);
+    return (rank, sentence) => {
+      if (offset !== 0) show(0);
+      const article = $('#evidence-' + rank);
+      $$('#hits mark[aria-current]').forEach((node) => node.removeAttribute('aria-current'));
+      const selected = [...article.querySelectorAll('mark')].find(
+        (mark) => mark.textContent === sentence,
       );
-      article.append(header, element('p', hit.text));
-      box.append(article);
-    });
-    box.scrollTop = 0;
+      selected?.setAttribute('aria-current', 'true');
+      article.focus();
+      (selected || article).scrollIntoView({ block: 'center' });
+    };
   }
 
   function answer(query) {
     const start = performance.now();
     state.lastQuery = query;
-    const hits = retrieve(query);
+    const results = library.search(query, state.settings.lexicalWeight);
+    const hits = results.page(0, state.settings.topK);
     const excerpts = core.excerpts(query, hits);
-    renderHits(hits);
+    const focus = renderHits(results, excerpts);
     const body = $('#answer');
     body.classList.toggle('empty', !excerpts.length);
     body.replaceChildren();
     if (!excerpts.length) {
       body.textContent = hits.length
-        ? 'Only vector matches found. Review the ranked evidence below.'
+        ? 'No passage matched closely enough to quote. Review the ranked evidence below.'
         : 'No evidence matched this question yet.';
     }
     for (const { sentence, rank } of excerpts) {
       const source = hits[rank];
       const p = element('p', sentence + ' ');
       const label = '[' + (rank + 1) + '] ' + source.name + '#' + (source.position + 1);
-      p.append(action(label, () => $('#evidence-' + rank).focus(), 'citation'));
+      const citation = action(label, () => focus(rank, sentence), 'citation');
+      citation.setAttribute('aria-label', label + ' · ' + sentence.slice(0, 80));
+      p.append(citation);
       body.append(p);
     }
     $('#latency').textContent = Math.round(performance.now() - start) + ' ms';
@@ -274,9 +348,11 @@
     const out = $('#eval-results');
     out.replaceChildren();
     for (const [query, expected] of cases) {
-      const rank = retrieve(query).findIndex((hit) =>
-        expected.some((term) => hit.text.toLowerCase().includes(term)),
-      );
+      const { lexicalWeight, topK } = state.settings;
+      const rank = library.retrieve(query, lexicalWeight, topK).findIndex((hit) => {
+        const words = new Set(core.terms(hit.text));
+        return expected.some((term) => words.has(term));
+      });
       if (rank >= 0) {
         found++;
         reciprocal += 1 / (rank + 1);
@@ -356,7 +432,7 @@
     addDoc(
       'local-rag-guide.md',
       'Privacy: documents remain in this browser and the local engine makes no network requests. ' +
-        'Retrieval: text is split into overlapping chunks, scored with lexical and semantic similarity, and returned with citations. ' +
+        'Retrieval: text is split into overlapping chunks, ranked by term coverage and TF-IDF similarity, and returned with citations. ' +
         'Evaluation: hit rate and mean reciprocal rank measure whether expected evidence appears near the top. ' +
         'API providers should be connected behind a server boundary so secrets never enter static client code.',
     ),

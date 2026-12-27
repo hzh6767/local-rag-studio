@@ -10,11 +10,11 @@ Many RAG demos hide the important parts behind a hosted API. Local RAG Studio ma
 
 - Drag-and-drop or paste TXT, Markdown, CSV, JSON, and source files
 - Configurable chunk size and overlap
-- Hybrid retrieval using lexical-overlap scoring plus deterministic hashed semantic vectors
+- Sparse TF-IDF search with term coverage, quoted phrases and exact ISO dates
 - Source citations with document name, chunk number, and relevance score
 - Local extractive answer synthesis without an API key
 - Provider adapter settings placeholder (not functional in this static build)
-- Retrieval playground with top-k and lexical/semantic weighting controls
+- Page through every matching chunk and adjust the evidence depth and ranking weights
 - Built-in evaluation set with hit-rate and mean reciprocal rank
 - Indexed-document explorer with document deletion
 - Workspace persistence in localStorage
@@ -39,7 +39,7 @@ Use **Export JSON** to save your documents and retrieval settings. Choose **Impo
 
 Use the drop area to index JSON as ordinary source text. Source files and pasted notes are limited to 500,000 characters each. Split a larger source into smaller files before adding it. The overlap control is limited to half the chunk size and at most 180 characters.
 
-Give pasted notes a title to distinguish their citations. Expand **Retrieval settings** to adjust the chunk and search controls. Select **Document Library → Inspect chunks** to page through a source. In an answer, select any citation to focus the supporting evidence. If the vector search finds candidates without matching words, the app shows the evidence separately and leaves the answer empty.
+Give pasted notes a title to distinguish their citations. Expand **Retrieval settings** to adjust the chunk and search controls. Select **Document Library → Inspect chunks** to page through a source. In an answer, select any citation to focus the supporting evidence. Quoted passages are highlighted in their original chunks. **Inspect in library** jumps to that chunk so you can read the surrounding material.
 
 ## Working in more than one tab
 
@@ -47,15 +47,16 @@ Tabs on the same origin share a saved library when the browser permits it. New n
 
 If two edits conflict, a saved workspace disappears or a save cannot be parsed, automatic saving pauses. Export the current tab before choosing **Use saved copy** or **Save this tab instead**. Both actions require confirmation. A damaged copy remains untouched until an explicit replacement. Some browsers isolate or disable storage for files opened directly from disk.
 
-## Retrieval pipeline
+## Find and check evidence
 
-1. Files are decoded in the browser and normalized.
-2. Text is split into overlapping chunks on paragraph and sentence boundaries.
-3. Each chunk receives Unicode search terms and a deterministic hashed vector. Chinese text is indexed by character and by adjacent pairs so short queries work inside longer sentences.
-4. Queries are scored with a weighted combination of lexical overlap and cosine similarity.
-5. The answer panel extracts the strongest supporting sentences and emits numbered citations.
+Search with a word, a question or a phrase like `"privacy notice"`. Each double-quoted phrase must occur inside the same chunk. Matching folds case, compatible Unicode forms and whitespace. With a full ISO date such as `2024-06-25` as the entire query, only chunks that mention that date are returned. A phrase split across chunk boundaries can still be missed. Try more overlap or shorter phrases.
 
-The local vectorizer is intentionally deterministic and dependency-free. It is useful for prototyping and offline search, but it is not a replacement for a production embedding model. The provider settings panel describes how an OpenAI-compatible adapter can be connected in a server-backed deployment without exposing credentials in the browser.
+- **Chunks per page** sets the number of top chunks used to extract up to four passages. All matching chunks remain accessible through **Next** and **Previous**. A citation always returns to its source on the first page.
+- **Term coverage weight** balances coverage of the query terms against TF-IDF cosine similarity. Both scores use an inverted index. Rare terms carry more weight, and repeating a word does not increase coverage. The score indicates text similarity. It cannot establish that the source is true.
+- **Passages** require enough matching text in the sentence and its context. Partial matches can appear in the evidence list even if the answer panel stays empty. Short Chinese searches use individual characters. Longer ones prioritize adjacent pairs and ignore common question words.
+- **Evaluation** runs three example queries. For a larger comparison, see the [10,616-question retrieval benchmark](docs/retrieval.md).
+
+This engine runs without an embedding service or a language model. It can miss paraphrases and text that uses different vocabulary. The original 24-dimensional vector helpers remain available to library callers. The browser uses `retrievalIndex(chunks)` for both interactive search and evaluation.
 
 ## Privacy
 

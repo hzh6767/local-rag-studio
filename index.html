@@ -479,6 +479,41 @@
       .hit header span {
         flex-shrink: 0;
       }
+      .hit mark {
+        background: #254e4c;
+        color: #eefff6;
+        border-radius: 2px;
+      }
+      .hit mark[aria-current] {
+        background: #ffdb8c;
+        color: #24201a;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+      .hit .small {
+        margin-top: 4px;
+      }
+      .context {
+        background: transparent;
+        border: 0;
+        padding: 8px 0 3px;
+        color: var(--accent);
+        font-size: 0.8rem;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      #evidence-pages:not([hidden]) {
+        display: flex;
+        gap: 9px;
+        margin-block: 8px;
+        flex-wrap: wrap;
+      }
+      #evidence-pages .secondary {
+        padding: 6px 12px;
+      }
+      #match-count:empty {
+        display: none;
+      }
       .doc .icon {
         padding: 5px;
       }
@@ -585,11 +620,11 @@
                 ><input id="overlap" type="range" min="0" max="180" value="80" />
               </div>
               <div class="field">
-                <label for="top-k">Results <span id="top-k-label">6</span></label
+                <label for="top-k">Chunks per page <span id="top-k-label">6</span></label
                 ><input id="top-k" type="range" min="1" max="10" value="6" />
               </div>
               <div class="field">
-                <label for="lexical-weight">Lexical weight <span id="lexical-label">62%</span></label
+                <label for="lexical-weight">Term coverage weight <span id="lexical-label">62%</span></label
                 ><input id="lexical-weight" type="range" min="0" max="100" value="62" />
               </div>
             </details>
@@ -608,10 +643,15 @@
                 <input
                   id="query"
                   aria-label="Question"
+                  aria-describedby="search-hint"
                   placeholder="What does the workspace say about privacy?"
                   maxlength="240"
                 /><button class="primary" id="ask" type="button">Search</button>
               </div>
+              <p class="small" id="search-hint">
+                Use “double quotes” for a phrase. Passages come from the first page of matches.
+                Select a citation to see the highlighted text.
+              </p>
               <div class="answer-body empty" id="answer" aria-live="polite">
                 Add a document, then ask a question. Every answer will show its supporting chunks.
               </div>
@@ -620,6 +660,11 @@
             </article>
             <article class="panel">
               <h2>Ranked evidence</h2>
+              <p class="small" id="match-count" role="status"></p>
+              <div id="evidence-pages" hidden>
+                <button type="button" class="secondary" id="previous-page">Previous</button>
+                <button type="button" class="secondary" id="next-page">Next</button>
+              </div>
               <div class="hits" id="hits" aria-live="polite">
                 <p class="empty">No retrieval run yet.</p>
               </div>
@@ -682,7 +727,7 @@
         </div>
       </section>
       <p class="footer">
-        Local engine: deterministic hashed vectors + lexical scoring · No network requests · Workspace
+        Local engine · TF-IDF and term coverage · No network requests · Workspace
         data stays in this browser
       </p>
     </main>
