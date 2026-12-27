@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
     <meta name="theme-color" content="#101725" />
     <meta
       name="description"
@@ -479,6 +480,53 @@
       .hit header span {
         flex-shrink: 0;
       }
+      .source-kind {
+        color: var(--accent);
+        font-size: 0.78rem;
+        font-weight: 700;
+      }
+      .source-link {
+        display: block;
+        color: #afcaff;
+        font-size: 0.83rem;
+        margin: 4px 0;
+        text-underline-offset: 3px;
+      }
+      .web-info {
+        margin-top: 7px;
+        font-size: 0.8rem;
+        color: #adbfde;
+      }
+      .doc[hidden] {
+        display: none;
+      }
+      .doc, .hit {
+        content-visibility: auto;
+        contain-intrinsic-size: auto 92px;
+      }
+      #web-status, #match-query {
+        overflow-wrap: anywhere;
+        color: var(--accent);
+      }
+      #web-status:empty, #match-query:empty,
+      .field[hidden] {
+        display: none;
+      }
+      #match-query {
+        margin-bottom: 2px;
+      }
+      #scope-label {
+        margin-block: 8px;
+      }
+      #source-scope {
+        max-width: 100%;
+        font: inherit;
+      }
+      @media (max-width: 1150px) {
+        #hits {
+          max-height: max(360px, 64svh);
+        }
+      }
       .hit mark {
         background: #254e4c;
         color: #eefff6;
@@ -633,12 +681,36 @@
               <button class="secondary" id="export-workspace" type="button">Export JSON</button>
               <button class="secondary" id="import-workspace" type="button">Import workspace</button>
               <input id="workspace-file" type="file" accept=".json,application/json" hidden />
+              <button class="secondary" id="import-web" type="button" aria-describedby="web-hint">Import web evidence</button>
+              <input id="web-file" type="file" accept=".jsonl,application/x-ndjson" hidden />
             </div>
+            <p class="small" id="web-hint">
+              Use hits.jsonl from Wide Web Search to keep individual excerpts. A results.jsonl file provides summaries only.
+            </p>
+            <p class="small" id="web-status" role="status"></p>
+            <details id="paste-web">
+              <summary>Paste search records</summary>
+              <div class="field">
+                <label for="web-text">Wide Web Search JSONL</label>
+                <textarea id="web-text" spellcheck="false" placeholder="One JSON object per line"></textarea>
+                <button type="button" class="secondary" id="add-web-text">Import pasted records</button>
+              </div>
+            </details>
             <div class="docs" id="docs"></div>
           </aside>
           <section class="workspace">
             <article class="panel answer">
               <h2>Ask your local knowledge base</h2>
+              <div id="scope-label" class="field" hidden>
+                <label for="source-scope">Search and evaluate in</label>
+                <select id="source-scope">
+                  <option value="all">All sources</option>
+                  <option value="local">Local documents</option>
+                  <option value="snippet">Search snippets</option>
+                  <option value="excerpt">Page excerpts</option>
+                  <option value="supplied">Supplied excerpts</option>
+                </select>
+              </div>
               <div class="question">
                 <input
                   id="query"
@@ -660,6 +732,7 @@
             </article>
             <article class="panel">
               <h2>Ranked evidence</h2>
+              <p class="small" id="match-query"></p>
               <p class="small" id="match-count" role="status"></p>
               <div id="evidence-pages" hidden>
                 <button type="button" class="secondary" id="previous-page">Previous</button>
@@ -678,6 +751,11 @@
           <p class="small">
             Inspect chunk boundaries and remove a source without losing the rest of the workspace.
           </p>
+          <div class="field">
+            <label for="filter-docs">Filter by title, host or result ID</label>
+            <input type="search" id="filter-docs" aria-controls="library-docs" />
+          </div>
+          <p id="library-count" class="small" role="status"></p>
           <div class="docs" id="library-docs"></div>
         </div>
       </section>
@@ -727,12 +805,12 @@
         </div>
       </section>
       <p class="footer">
-        Local engine · TF-IDF and term coverage · No network requests · Workspace
-        data stays in this browser
+        Local search stays in this browser · Opening a source link visits its publisher
       </p>
     </main>
     <div class="toast" id="toast" role="status"></div>
     <script src="rag-core.js"></script>
+    <script src="web-sources.js"></script>
     <script src="workspace-store.js"></script>
     <script src="app.js"></script>
   </body>

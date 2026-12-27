@@ -331,8 +331,38 @@ function checkSource(text) {
     throw new Error('Split this document into files of at most 500,000 characters.');
 }
 
+// Only keep metadata needed to find and classify the source. Validate it
+// both on first import and when reopening a workspace from disk.
+function normalizeWeb(web) {
+  if (!web || !['snippet', 'excerpt', 'supplied'].includes(web.kind))
+    throw new Error('Unknown web evidence type');
+  if (
+    typeof web.url !== 'string' ||
+    !/^https?:\/\//iu.test(web.url) ||
+    /[\u0000-\u0020\\]/u.test(web.url)
+  )
+    throw new Error('Expected a full HTTP or HTTPS URL');
+  const url = new URL(web.url);
+  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password)
+    throw new Error('Invalid source address');
+  if (typeof web.resultId !== 'string' || !/^W[0-9a-f]{16}$/u.test(web.resultId))
+    throw new Error('Invalid result ID');
+  const clean = { url: web.url, kind: web.kind, resultId: web.resultId };
+  for (const key of ['provider', 'locator', 'date', 'dateKind']) {
+    if (web[key] == null || web[key] === '') continue;
+    if (typeof web[key] !== 'string' || web[key].length > 2000)
+      throw new Error('Invalid source metadata');
+    clean[key] = web[key];
+  }
+  return clean;
+}
+
+function contentKey(doc) {
+  return JSON.stringify([doc.name, doc.web]);
+}
+
 function sameContent(a, b) {
-  return a.name === b.name && a.text === b.text;
+  return a.text === b.text && contentKey(a) === contentKey(b);
 }
 
 function mergeWorkspace(existing, data, newId) {
@@ -344,27 +374,30 @@ function mergeWorkspace(existing, data, newId) {
   // Distinct, non-conflicting IDs remain distinct even for equal text.
   let contentIndex;
   function indexContent(doc) {
-    if (!contentIndex.has(doc.name)) contentIndex.set(doc.name, new Set());
-    contentIndex.get(doc.name).add(doc.text);
+    const key = contentKey(doc);
+    if (!contentIndex.has(key)) contentIndex.set(key, new Set());
+    contentIndex.get(key).add(doc.text);
   }
   for (const doc of data.docs) {
     if (typeof doc?.name !== 'string') throw new Error('Every document needs a name');
     checkSource(doc.text);
     const name = doc.name.trim() || 'Untitled';
+    const next = { name, text: doc.text };
+    if (doc.web !== undefined) next.web = normalizeWeb(doc.web);
     let id = typeof doc.id === 'string' && doc.id.trim() ? doc.id : '';
     const previous = byId.get(id);
     if (previous || !id) {
-      if (previous && sameContent(previous, { name, text: doc.text })) continue;
+      if (previous && sameContent(previous, next)) continue;
       if (!contentIndex) {
         contentIndex = new Map();
         byId.forEach(indexContent);
       }
-      if (contentIndex.get(name)?.has(doc.text)) continue;
+      if (contentIndex.get(contentKey(next))?.has(doc.text)) continue;
       id = newId();
     }
     if (typeof id !== 'string' || !id.trim() || byId.has(id))
       throw new Error('Could not assign unique document IDs');
-    const next = { id, name, text: doc.text };
+    next.id = id;
     if (typeof doc.createdAt === 'string') next.createdAt = doc.createdAt;
     byId.set(id, next);
     if (contentIndex) indexContent(next);
@@ -421,6 +454,7 @@ const api = {
   scoreChunk,
   excerpts,
   normalizeSettings,
+  normalizeWeb,
   checkSource,
   mergeWorkspace,
   mergeChanges,

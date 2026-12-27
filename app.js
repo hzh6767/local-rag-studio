@@ -5,6 +5,12 @@
   const $ = (selector) => document.querySelector(selector);
   const $$ = (selector) => [...document.querySelectorAll(selector)];
   const storageKey = 'local-rag-studio';
+  const labels = {
+    snippet: 'Search snippet',
+    excerpt: 'Page excerpt',
+    supplied: 'Supplied excerpt',
+  };
+  const scope = $('#source-scope');
   const state = {
     docs: [],
     chunks: [],
@@ -95,6 +101,18 @@
     if (state.hasEvaluated) runEval();
   }
 
+  function refreshIndex() {
+    const webAvailable = state.docs.some((doc) => doc.web);
+    $('#scope-label').hidden = !webAvailable;
+    if (!webAvailable) scope.value = 'all';
+    const selected = state.chunks.filter(
+      (row) => scope.value === 'all' || (row.web?.kind || 'local') === scope.value,
+    );
+    library = core.retrievalIndex(selected);
+    $('#chunk-count').textContent = selected.length;
+    refreshResults();
+  }
+
   function rebuild(save = true) {
     index.clear();
     const { chunkSize, overlap } = state.settings;
@@ -102,16 +120,15 @@
       const chunks = core.splitText(doc.text, chunkSize, overlap).map((text, position) => ({
         documentId: doc.id,
         name: doc.name,
+        web: doc.web,
         position,
         text,
       }));
       index.set(doc.id, chunks);
     }
     state.chunks = [...index.values()].flat();
-    library = core.retrievalIndex(state.chunks);
     renderDocs();
-    $('#chunk-count').textContent = state.chunks.length;
-    refreshResults();
+    refreshIndex();
     if (save) store.save();
   }
 
@@ -150,6 +167,80 @@
     else if (incoming.length) notice('Indexed ' + incoming.length + ' file(s).');
   }
 
+  async function importWeb(input) {
+    const output = $('#web-status');
+    output.textContent = 'Reading search records…';
+    $('#import-web').disabled = true;
+    $('#add-web-text').disabled = true;
+    try {
+      const pasted = typeof input === 'string';
+      const batch = globalThis.parseWebSources(pasted ? input : await input.text(), core);
+      const before = state.docs.length;
+      const imported = core.mergeWorkspace(state.docs, batch, uuid);
+      const count = imported.docs.length - before;
+      const added = imported.docs.slice(0, count);
+      const quotes = added.filter((doc) => doc.web.kind !== 'snippet').length;
+      if (count) {
+        state.docs = imported.docs;
+        scope.value = 'all';
+        rebuild();
+      }
+      output.textContent =
+        batch.lines +
+        ' rows · ' +
+        count +
+        ' added (' +
+        quotes +
+        ' excerpts, ' +
+        (count - quotes) +
+        ' snippets) · ' +
+        (batch.docs.length - count) +
+        ' duplicates · ' +
+        batch.skipped +
+        ' rows without usable text.';
+      if (pasted && batch.docs.length) $('#web-text').value = '';
+      notice('Added ' + count + ' web source(s).');
+    } catch (error) {
+      if (error.name === 'NotReadableError') {
+        output.textContent =
+          'The browser could not read this file. Paste the JSONL text below to import it.';
+        $('#paste-web').open = true;
+        $('#web-text').focus();
+      } else {
+        output.textContent = error.message || 'Cannot read search records.';
+      }
+    } finally {
+      $('#import-web').disabled = false;
+      $('#add-web-text').disabled = false;
+    }
+  }
+
+  function sourceInfo(web) {
+    const info = element('div', undefined, 'web-info');
+    const domain = new URL(web.url).host;
+    const link = element('a', 'Open source · ' + domain, 'source-link');
+    link.href = web.url;
+    link.target = '_blank';
+    link.title = web.url;
+    link.rel = 'noopener noreferrer nofollow';
+    link.referrerPolicy = 'no-referrer';
+    const date = web.date ? (web.dateKind || 'date') + ' ' + web.date : '';
+    const parts = [web.provider, date, web.resultId, web.locator].filter(Boolean);
+    info.append(element('strong', labels[web.kind], 'source-kind'), link, parts.join(' · '));
+    return info;
+  }
+
+  function filterDocs() {
+    const term = $('#filter-docs').value.trim().normalize('NFKC').toLowerCase();
+    const rows = $$('#library-docs .doc');
+    let visible = 0;
+    for (const row of rows) {
+      row.hidden = !row.dataset.search.includes(term);
+      if (!row.hidden) visible++;
+    }
+    $('#library-count').textContent = visible + ' of ' + rows.length + ' sources';
+  }
+
   function chunkViewer(id, chunks) {
     const details = element('details');
     const summary = element('summary', 'Inspect chunks');
@@ -171,6 +262,8 @@
       else content.textContent = '';
     });
     inspections.set(id, (position) => {
+      $('#filter-docs').value = '';
+      filterDocs();
       $('[data-view="library"]').click();
       details.open = true;
       show(position);
@@ -201,7 +294,20 @@
               ' chars',
           ),
         );
-        if (box.id === 'library-docs' && chunks.length) info.append(chunkViewer(doc.id, chunks));
+        if (box.id === 'library-docs') {
+          row.dataset.search = [
+            doc.name,
+            doc.web?.resultId,
+            doc.web ? new URL(doc.web.url).host : '',
+          ]
+            .join(' ')
+            .normalize('NFKC')
+            .toLowerCase();
+          if (doc.web) info.append(sourceInfo(doc.web));
+          if (chunks.length) info.append(chunkViewer(doc.id, chunks));
+        } else if (doc.web) {
+          info.append(element('span', labels[doc.web.kind] + ' · ' + new URL(doc.web.url).host));
+        }
         const remove = action(
           'Remove',
           () => {
@@ -216,6 +322,7 @@
         box.append(row);
       }
     }
+    filterDocs();
   }
 
   function evidenceText(text, excerpts) {
@@ -283,6 +390,7 @@
           ),
           context,
         );
+        if (hit.web) article.append(sourceInfo(hit.web));
         box.append(article);
       });
       box.scrollTop = 0;
@@ -312,6 +420,7 @@
   function answer(query) {
     const start = performance.now();
     state.lastQuery = query;
+    $('#match-query').textContent = query;
     const results = library.search(query, state.settings.lexicalWeight);
     const hits = results.page(0, state.settings.topK);
     const excerpts = core.excerpts(query, hits);
@@ -326,7 +435,9 @@
     }
     for (const { sentence, rank } of excerpts) {
       const source = hits[rank];
-      const p = element('p', sentence + ' ');
+      const p = element('p');
+      if (source.web) p.append(element('span', labels[source.web.kind] + ' · ', 'source-kind'));
+      p.append(sentence + ' ');
       const label = '[' + (rank + 1) + '] ' + source.name + '#' + (source.position + 1);
       const citation = action(label, () => focus(rank, sentence), 'citation');
       citation.setAttribute('aria-label', label + ' · ' + sentence.slice(0, 80));
@@ -438,6 +549,15 @@
     ),
   );
   $('#export-workspace').addEventListener('click', exportWorkspace);
+  scope.addEventListener('change', refreshIndex);
+  $('#filter-docs').addEventListener('input', filterDocs);
+  $('#import-web').addEventListener('click', () => $('#web-file').click());
+  $('#add-web-text').addEventListener('click', () => importWeb($('#web-text').value));
+  $('#web-file').addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) importWeb(file);
+  });
   $('#import-workspace').addEventListener('click', () => $('#workspace-file').click());
   $('#workspace-file').addEventListener('change', (event) => {
     const file = event.target.files[0];

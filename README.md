@@ -1,5 +1,7 @@
 # Local RAG Studio
 
+[中文使用说明](docs/zh.md) · [Download](https://github.com/hzh6767/local-rag-studio/releases/tag/v1.1.0) · [Retrieval benchmark](docs/retrieval.md)
+
 A local-first retrieval-augmented generation workspace that runs entirely in the browser. Import text or Markdown documents, split them into overlapping chunks, build a searchable index, ask questions, inspect ranked evidence, and export the whole workspace as JSON.
 
 ## Why this project exists
@@ -19,11 +21,12 @@ Many RAG demos hide the important parts behind a hosted API. Local RAG Studio ma
 - Indexed-document explorer with document deletion
 - Workspace persistence in localStorage
 - JSON workspace export and import with document merging
+- Import Wide Web Search JSONL with links, passage locations and a source-type filter
 - Responsive keyboard-friendly interface
 
 ## Run
 
-Open `index.html` in a modern browser. No build step, server, account, dependency, telemetry, or API key is required.
+Download [Local RAG Studio 1.1.0](https://github.com/hzh6767/local-rag-studio/releases/tag/v1.1.0) and open the standalone HTML file. Alternatively, open `index.html` from the source directory with its four scripts beside it. No build step, server, account, dependency, telemetry, or API key is required.
 
 For a local HTTP server you can use any static server, for example:
 
@@ -32,6 +35,17 @@ python -m http.server 8080
 ```
 
 Then open `http://localhost:8080`.
+
+To build a portable copy from this repository, run `npm run package` with Node.js 18 or newer. It embeds the four application scripts and license in `dist/Local-RAG-Studio.html`. It never reads your saved workspace or includes documents in the build.
+
+## Review a web search offline
+
+1. Run [Wide Web Search](https://github.com/hzh6767/ai-trend-portfolio/tree/master/skills/wide-web-search) on a public topic, or run its offline demo.
+2. Select **Import web evidence** and choose `hits.jsonl` from the run directory. If file access is unavailable, expand **Paste search records** and paste one complete JSON object per line. The app displays counts of added excerpts, snippets, duplicates and rows without usable text. A malformed text record stops the entire batch and reports its line number.
+3. Select **Page excerpts** to restrict retrieval to passages marked as read by the search tool. **Supplied excerpts** came from an import. **Search snippets** are summaries. The selector also affects the built-in evaluation.
+4. Select a citation to inspect its highlighted sentence and source. The document library filter accepts a title, host or result ID. To check a passage against its origin, use **Open source**. That action opens the publisher in a new tab.
+
+The importer keeps distinct text and provenance, including the recorded URL, provider, result ID, date type and passage location when present. It ignores titles without text and unvisited directory links. A merged `results.jsonl` only exposes summaries. The original `hits.jsonl` is preferable when you need to distinguish multiple passages from the same page. Imported labels are claims made by the file. Check the URL, date and wording independently. Query logs, rank history, URL-only leads and coverage gaps remain in the search tool's own report.
 
 ## Restore or merge a workspace
 
@@ -60,7 +74,7 @@ This engine runs without an embedding service or a language model. It can miss p
 
 ## Privacy
 
-Documents and settings remain in the browser. Network access is not used by the default local engine. Clearing site storage removes the saved workspace.
+Documents and settings remain in the browser. Indexing, imports and search do not use the network. Opening an external source link contacts the publisher. Exported JSON includes your source text and any imported URLs, so review it before sharing. Clearing site storage removes the saved workspace.
 
 If the browser cannot save a change, the workspace stays available in the current tab. Use **Export JSON** before closing or reloading it. A later successful save clears the storage warning.
 
@@ -69,6 +83,7 @@ If the browser cannot save a change, the workspace stays available in the curren
 - `index.html` — page structure and styling
 - `app.js` — document ingestion, indexing, evidence, evaluation and local persistence
 - `rag-core.js` — shared retrieval, sentence selection, workspace validation and merging
+- `web-sources.js` — read search observations and preserve provenance
 - `workspace-store.js` — storage coordination, conflict handling and pending writes
 - `tests/` — dependency-free tests for retrieval, merging and persistence
 - `.github/workflows/ci.yml` — CI that runs `npm test` on Node.js 18, 22 and 24
