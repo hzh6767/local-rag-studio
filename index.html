@@ -488,6 +488,15 @@
       .status:empty {
         min-height: 0;
       }
+      #ingest-status:empty {
+        display: none;
+      }
+      #choose-copy:not([hidden]) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
       @media (max-width: 1150px) {
         .workspace {
           grid-template-columns: minmax(0, 1fr);
@@ -536,6 +545,11 @@
         ><button class="tab" aria-pressed="false" data-view="eval">Evaluation</button
         ><button class="tab" aria-pressed="false" data-view="settings">Provider Settings</button>
       </nav>
+      <p class="status" id="ingest-status" role="status"></p>
+      <div id="choose-copy" hidden>
+        <button class="secondary" type="button" id="use-saved">Use saved copy</button>
+        <button class="secondary" type="button" id="save-this-tab">Save this tab instead</button>
+      </div>
       <section class="view active" id="view-ask">
         <div class="layout">
           <aside class="panel">
@@ -585,7 +599,6 @@
               <button class="secondary" id="import-workspace" type="button">Import workspace</button>
               <input id="workspace-file" type="file" accept=".json,application/json" hidden />
             </div>
-            <p class="status" id="ingest-status" role="status"></p>
             <div class="docs" id="docs"></div>
           </aside>
           <section class="workspace">
@@ -675,6 +688,7 @@
     </main>
     <div class="toast" id="toast" role="status"></div>
     <script src="rag-core.js"></script>
+    <script src="workspace-store.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

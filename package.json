@@ -4,7 +4,7 @@
   "description": "A local-first RAG workspace with ingestion, hybrid retrieval, citations, and evaluation",
   "main": "rag-core.js",
   "scripts": {
-    "test": "node --check app.js && node tests/rag-core.test.js"
+    "test": "node --check app.js && node tests/rag-core.test.js && node --test tests/workspace.test.js"
   },
   "keywords": ["rag", "retrieval", "local-first", "offline", "browser"],
   "author": "无聊玩玩 (hzh6767)",

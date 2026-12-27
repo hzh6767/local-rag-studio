@@ -1,5 +1,6 @@
 'use strict';
 
+const MAX_SOURCE_CHARS = 500000;
 const stop = new Set(
   'a an and are as at be by for from has in is it of on or that the this to was what when where which with you your about does do how why'.split(
     ' ',
@@ -163,26 +164,88 @@ function normalizeSettings(raw = {}) {
   };
 }
 
+function checkSource(text) {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('This document is empty.');
+  if (text.length > MAX_SOURCE_CHARS)
+    throw new Error('Split this document into files of at most 500,000 characters.');
+}
+
+function sameContent(a, b) {
+  return a.name === b.name && a.text === b.text;
+}
+
 function mergeWorkspace(existing, data, newId) {
   if (data?.version !== 1 || !Array.isArray(data.docs))
     throw new Error('Expected a version 1 workspace');
   const byId = new Map(existing.map((doc) => [doc.id, doc]));
   const incoming = [];
+  // A collision may already have received a fresh ID during an earlier import.
+  // Distinct, non-conflicting IDs remain distinct even for equal text.
+  let contentIndex;
+  function indexContent(doc) {
+    if (!contentIndex.has(doc.name)) contentIndex.set(doc.name, new Set());
+    contentIndex.get(doc.name).add(doc.text);
+  }
   for (const doc of data.docs) {
-    if (typeof doc?.name !== 'string' || typeof doc.text !== 'string' || !doc.text.trim()) {
-      throw new Error('Every document needs a name and nonempty text');
-    }
-    let id = typeof doc.id === 'string' && doc.id ? doc.id : newId();
+    if (typeof doc?.name !== 'string') throw new Error('Every document needs a name');
+    checkSource(doc.text);
+    const name = doc.name.trim() || 'Untitled';
+    let id = typeof doc.id === 'string' && doc.id.trim() ? doc.id : '';
     const previous = byId.get(id);
-    if (previous && previous.name === doc.name && previous.text === doc.text) continue;
-    if (previous) id = newId();
-    if (byId.has(id)) throw new Error('Could not assign unique document IDs');
-    const next = { id, name: doc.name, text: doc.text };
+    if (previous || !id) {
+      if (previous && sameContent(previous, { name, text: doc.text })) continue;
+      if (!contentIndex) {
+        contentIndex = new Map();
+        byId.forEach(indexContent);
+      }
+      if (contentIndex.get(name)?.has(doc.text)) continue;
+      id = newId();
+    }
+    if (typeof id !== 'string' || !id.trim() || byId.has(id))
+      throw new Error('Could not assign unique document IDs');
+    const next = { id, name, text: doc.text };
     if (typeof doc.createdAt === 'string') next.createdAt = doc.createdAt;
     byId.set(id, next);
+    if (contentIndex) indexContent(next);
     incoming.push(next);
   }
   return { docs: incoming.concat(existing), settings: normalizeSettings(data.settings) };
+}
+
+// Compare the tab and the saved copy against their last common snapshot.
+// Each document and each slider is an independent edit. Two incompatible
+// changes to the same value need a human decision.
+function mergeChanges(base, local, saved) {
+  function choose(before, ours, theirs, equal = Object.is) {
+    if (equal(before, ours)) return theirs;
+    if (equal(before, theirs) || equal(ours, theirs)) return ours;
+    throw new Error('Conflicting workspace changes');
+  }
+  function byId(snapshot) {
+    const map = new Map(snapshot.docs.map((doc) => [doc.id, doc]));
+    if (map.size !== snapshot.docs.length) throw new Error('Duplicate document ID');
+    return map;
+  }
+  const initial = byId(base);
+  const mine = byId(local);
+  const stored = byId(saved);
+  const additions = [...mine.keys()].filter((id) => !initial.has(id));
+  const keys = new Set([...additions, ...stored.keys(), ...initial.keys()]);
+  const docs = [];
+  const equal = (a, b) =>
+    a === b || Boolean(a && b && sameContent(a, b) && a.createdAt === b.createdAt);
+  for (const id of keys) {
+    const doc = choose(initial.get(id), mine.get(id), stored.get(id), equal);
+    if (doc) docs.push(doc);
+  }
+  const settings = {};
+  for (const key of Object.keys(normalizeSettings())) {
+    settings[key] = choose(base.settings[key], local.settings[key], saved.settings[key]);
+  }
+  const checked = normalizeSettings(settings);
+  if (Object.keys(settings).some((key) => settings[key] !== checked[key]))
+    throw new Error('Incompatible chunk size and overlap');
+  return { version: 1, docs, settings };
 }
 
 const api = {
@@ -196,7 +259,9 @@ const api = {
   scoreChunk,
   excerpts,
   normalizeSettings,
+  checkSource,
   mergeWorkspace,
+  mergeChanges,
 };
 
 if (typeof module !== 'undefined' && module.exports) {

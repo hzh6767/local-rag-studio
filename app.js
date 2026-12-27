@@ -48,29 +48,45 @@
     return { version: 1, docs: state.docs, settings: state.settings };
   }
 
-  function persist() {
-    const status = $('#ingest-status');
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(workspace()));
-      status.textContent = '';
-    } catch {
-      status.textContent =
-        'Changes are only in this tab. Export JSON before closing to keep your workspace.';
-    }
-  }
-
-  function restore() {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (!raw) return;
-      // Older local saves predate the version field used by exported files.
-      const saved = { version: 1, ...JSON.parse(raw) };
-      Object.assign(state, core.mergeWorkspace([], saved, uuid));
-    } catch {
-      $('#ingest-status').textContent =
-        'Saved workspace could not be read. Changes will replace that saved copy.';
-    }
-  }
+  const store = globalThis.createWorkspaceStore({
+    core,
+    read: () => localStorage.getItem(storageKey),
+    write: (value) => localStorage.setItem(storageKey, value),
+    lock: (commit) => (navigator.locks ? navigator.locks.request(storageKey, commit) : commit()),
+    snapshot: () => ({
+      ...workspace(),
+      docs: [...state.docs],
+      settings: { ...state.settings },
+    }),
+    apply(data) {
+      state.docs = [...data.docs];
+      state.settings = { ...data.settings };
+      syncControls();
+      rebuild(false);
+    },
+    warn(message, conflict) {
+      $('#ingest-status').textContent = message;
+      $('#choose-copy').hidden = !conflict;
+    },
+    newId: uuid,
+  });
+  window.addEventListener('pagehide', store.flush);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') store.flush();
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) store.load();
+  });
+  window.addEventListener('storage', (event) => {
+    if (event.key === null || event.key === storageKey) store.load();
+  });
+  $('#use-saved').addEventListener('click', () => {
+    if (confirm('Discard the changes in this tab and open the saved copy?')) store.load(true);
+  });
+  $('#save-this-tab').addEventListener('click', () => {
+    if (confirm('Replace the saved workspace with the documents and settings in this tab?'))
+      store.save(true);
+  });
 
   function refreshResults() {
     if (state.lastQuery) answer(state.lastQuery);
@@ -91,13 +107,11 @@
     renderDocs();
     $('#chunk-count').textContent = state.chunks.length;
     refreshResults();
-    if (save) persist();
+    if (save) store.save();
   }
 
   function makeDoc(name, text) {
-    if (!text.trim()) throw new Error('This document is empty.');
-    if (text.length > 500000)
-      throw new Error('Split this document into files of at most 500,000 characters.');
+    core.checkSource(text);
     return { id: uuid(), name, text, createdAt: new Date().toISOString() };
   }
 
@@ -207,7 +221,8 @@
   function renderHits(hits) {
     const box = $('#hits');
     box.replaceChildren();
-    if (!hits.length) box.append(element('p', 'No matching evidence. Try a broader question.', 'empty'));
+    if (!hits.length)
+      box.append(element('p', 'No matching evidence. Try a broader question.', 'empty'));
     hits.forEach((hit, rank) => {
       const article = element('article', undefined, 'hit');
       article.id = 'evidence-' + rank;
@@ -302,7 +317,9 @@
           (before ? 'Current settings retained.' : 'Workspace settings restored.'),
       );
     } catch {
-      notice('Cannot read this workspace. Choose a JSON export from Local RAG Studio.');
+      notice(
+        'Cannot read this workspace. Check the JSON format and the 500,000 character limit per source.',
+      );
     }
   }
 
@@ -330,7 +347,7 @@
       if (key === 'chunkSize' || key === 'overlap') rebuild();
       else {
         refreshResults();
-        persist();
+        store.save();
       }
     });
   }
@@ -400,7 +417,7 @@
     $('#provider-status').textContent = 'Kept in memory only. This static engine never submits it.';
   });
   $('.search-settings').open = window.matchMedia('(min-width: 981px)').matches;
-  restore();
   syncControls();
   rebuild(false);
+  store.load();
 })();

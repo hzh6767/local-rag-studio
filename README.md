@@ -35,11 +35,17 @@ Then open `http://localhost:8080`.
 
 ## Restore or merge a workspace
 
-Use **Export JSON** to save your documents and retrieval settings. Choose **Import workspace** to load that export. An empty library adopts the saved settings. A library with existing documents keeps its settings and merges the incoming sources. Identical documents with the same ID are skipped. A different document with a conflicting ID gets a fresh ID.
+Use **Export JSON** to save your documents and retrieval settings. Choose **Import workspace** to load that export. An empty library adopts the saved settings. A library with existing documents keeps its settings and merges the incoming sources. Identical documents with the same ID are skipped. A different document with a conflicting ID gets a fresh ID. Reimporting that file skips copies that have already been assigned a new ID. If any document is empty or exceeds the source limit, the import stops before making changes.
 
 Use the drop area to index JSON as ordinary source text. Source files and pasted notes are limited to 500,000 characters each. Split a larger source into smaller files before adding it. The overlap control is limited to half the chunk size and at most 180 characters.
 
 Give pasted notes a title to distinguish their citations. Expand **Retrieval settings** to adjust the chunk and search controls. Select **Document Library → Inspect chunks** to page through a source. In an answer, select any citation to focus the supporting evidence. If the vector search finds candidates without matching words, the app shows the evidence separately and leaves the answer empty.
+
+## Working in more than one tab
+
+Tabs on the same origin share a saved library when the browser permits it. New notes, deletions and changes to different settings can be combined. A tab with no pending changes picks up saved changes automatically. Updates use Web Locks when available. Browsers without Web Locks and pages closing during a write use a synchronous comparison as a fallback. For simultaneous edits, prefer a local HTTP server and a browser with Web Locks.
+
+If two edits conflict, a saved workspace disappears or a save cannot be parsed, automatic saving pauses. Export the current tab before choosing **Use saved copy** or **Save this tab instead**. Both actions require confirmation. A damaged copy remains untouched until an explicit replacement. Some browsers isolate or disable storage for files opened directly from disk.
 
 ## Retrieval pipeline
 
@@ -62,8 +68,9 @@ If the browser cannot save a change, the workspace stays available in the curren
 - `index.html` — page structure and styling
 - `app.js` — document ingestion, indexing, evidence, evaluation and local persistence
 - `rag-core.js` — shared retrieval, sentence selection, workspace validation and merging
-- `tests/rag-core.test.js` — dependency-free tests for the retrieval core
-- `.github/workflows/ci.yml` — CI that runs `npm test` on Node.js 18
+- `workspace-store.js` — storage coordination, conflict handling and pending writes
+- `tests/` — dependency-free tests for retrieval, merging and persistence
+- `.github/workflows/ci.yml` — CI that runs `npm test` on Node.js 18, 22 and 24
 - `README.md` — architecture and usage guide
 - `LICENSE` — MIT license
 
