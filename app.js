@@ -70,6 +70,7 @@
   }
 
   const scope = $('#source-scope');
+  const channelScope = $('#channel-scope');
   const roundScope = $('#round-scope');
   const changeScope = $('#change-scope');
   const reportNames = new Map();
@@ -227,6 +228,7 @@
       for (const key of ['new_url', 'new_evidence', 'repeat']) {
         const open = action(changes[key] + ' · ' + row[key], () => {
           scope.value = 'all';
+          channelScope.value = '';
           roundScope.value = row.collection + '/' + row.batch;
           changeScope.value = key;
           refreshIndex();
@@ -244,7 +246,7 @@
 
   function currentScope() {
     const [collection = '', batch = ''] = roundScope.value.split('/');
-    return { kind: scope.value, collection, batch, change: changeScope.value };
+    return { kind: scope.value, collection, batch, change: changeScope.value, channel: channelScope.value };
   }
 
   function selectionCount(records, distinct) {
@@ -265,6 +267,13 @@
     $('#scope-label').hidden = !webAvailable;
     if (!webAvailable) scope.value = 'all';
     const hide = !reportNames.size || scope.value === 'local';
+    const channels = new Set(state.docs.map((doc) => core.sourceChannel(doc.web)));
+    const showChannels = scope.value !== 'local' && (channels.has('feed') || channels.has('window'));
+    $('#channel-field').hidden = !showChannels;
+    for (const option of channelScope.options)
+      option.disabled = !!option.value && !channels.has(option.value);
+    if (!showChannels || !channels.has(channelScope.value)) channelScope.value = '';
+    $('#origin-count').hidden = hide && !showChannels;
     $('#origin-controls').hidden = hide;
     if (hide) roundScope.value = changeScope.value = '';
     const groups = core.selectEvidence(state.docs, currentScope());
@@ -294,6 +303,7 @@
       index.set(doc.id, chunks);
     }
     refreshOrigins();
+    renderReview(review.start, true);
     renderOverview();
     renderDocs();
     refreshIndex();
@@ -344,33 +354,50 @@
 
   async function importWeb(input) {
     webStatus('Reading search records…', '正在读取检索记录…');
+    let completed = false;
     $('#import-web').disabled = true;
     $('#add-web-text').disabled = true;
+    $('#review-add').disabled = true;
     try {
       const pasted = typeof input === 'string';
       const batch = globalThis.parseWebSources(pasted ? input : await input.text(), core);
       const before = state.docs.length;
       const imported = core.mergeWorkspace(state.docs, batch, uuid);
+      const nextReview = batch.review.length ? core.mergeReview(review.rows, batch.review) : null;
       const count = imported.docs.length - before;
       const added = imported.docs.slice(0, count);
       const quotes = added.filter((doc) => doc.web.kind !== 'snippet').length;
       if (count) {
         state.docs = imported.docs;
         scope.value = 'all';
-        roundScope.value = changeScope.value = '';
+        roundScope.value = changeScope.value = channelScope.value = '';
         rebuild();
       }
+      if (nextReview) setReview(nextReview);
       const duplicates = batch.docs.length - count;
       webStatus(
         batch.lines + ' rows · ' + count + ' added (' + quotes + ' excerpts, ' +
           (count - quotes) + ' snippets) · ' + duplicates + ' duplicates · ' +
-          batch.skipped + ' rows without usable text.',
+          batch.skipped + ' rows without usable text in Link review.' +
+          (batch.legacy ? ' Report ID missing. Round counts exclude these records.' : ''),
         '共 ' + batch.lines + ' 行，新增 ' + count + ' 份资料（' + quotes + ' 条摘录、' +
-          (count - quotes) + ' 条摘要），跳过 ' + duplicates + ' 份重复资料和 ' +
-          batch.skipped + ' 行无可用正文的记录。',
+          (count - quotes) + ' 条摘要），跳过 ' + duplicates + ' 份重复资料。' +
+          batch.skipped + ' 行无可用正文，可在线索复核中查看。' +
+          (batch.legacy ? '缺少报告编号，轮次统计不包含这些记录。' : ''),
       );
-      if (pasted && batch.docs.length) $('#web-text').value = '';
-      notice(t('Added ' + count + (count === 1 ? ' web source.' : ' web sources.'), '已添加 ' + count + ' 份网页资料。'));
+      if (pasted) $('#web-text').value = '';
+      completed = true;
+      if ($('#view-review').classList.contains('active')) {
+        reviewMessage(
+          batch.lines + ' rows · ' + count + ' indexed · ' + batch.skipped + ' for review.',
+          '共 ' + batch.lines + ' 行，新增 ' + count + ' 份资料，' + batch.skipped + ' 行可复核。',
+        );
+        if (batch.legacy) review.status = webMessage;
+        $('#review-message').textContent = review.status();
+      } else {
+        notice(t('Added ' + count + ' sources · ' + batch.skipped + ' rows for review.',
+          '新增 ' + count + ' 份资料，' + batch.skipped + ' 行可复核。'));
+      }
     } catch (error) {
       if (error.name === 'NotReadableError') {
         webStatus(
@@ -389,6 +416,11 @@
     } finally {
       $('#import-web').disabled = false;
       $('#add-web-text').disabled = false;
+      $('#review-add').disabled = false;
+      if (!completed && $('#view-review').classList.contains('active')) {
+        review.status = webMessage;
+        $('#review-message').textContent = webMessage();
+      }
     }
   }
 
@@ -398,7 +430,9 @@
 
   function originLine(origin) {
     const values = [
-      reportNames.get(origin.collection),
+      origin.collection
+        ? reportNames.get(origin.collection) || t('Report ', '报告 ') + origin.collection.slice(0, 8)
+        : t('Report ID unavailable', '报告编号未知'),
       positionLabel(origin),
       changes[origin.change],
       t('Combined #', '合并后 #') + origin.hit,
@@ -412,7 +446,7 @@
       ) : '',
     ];
     const line = element('div', values.filter(Boolean).join(' · '), 'origin-line');
-    line.title = origin.collection;
+    if (origin.collection) line.title = origin.collection;
     return line;
   }
 
@@ -421,20 +455,94 @@
     ['asked', '提问'], ['indexed', '收录'], ['submitted', '提交'], ['catalog_date', '登记'],
   ]);
 
-  function sourceInfo(web, references = []) {
-    const info = element('div', undefined, 'web-info');
-    const domain = new URL(web.url).host;
-    const link = element('a', t('Open source · ', '查看原文 · ') + domain, 'source-link');
-    link.href = web.url;
+  function recordLabel(web) {
+    const item = web?.feed || web?.headline;
+    if (item) return item.ref + '#' + item.entry;
+    return web?.window?.id || '';
+  }
+
+  function discoveryLine(web) {
+    const ref = recordLabel(web);
+    const feed = web.feed;
+    if (feed) {
+      const warning = feed.unread === 'external'
+        ? t('External content unread', '未读取外部正文')
+        : feed.unread ? t('Unsupported content', '正文格式暂不支持') : '';
+      const range = '[' + feed.start + ', ' + (feed.start + feed.length) + ')';
+      return [
+        t('Feed ', '订阅源 ') + ref, feed.field,
+        t('Code points ', '码点范围 ') + range,
+        changes[feed.change], feed.partial ? t('Partial text', '部分文字') : '', warning,
+      ].filter(Boolean).join(' · ');
+    }
+    if (web.headline) {
+      const item = web.headline;
+      const status = $('#review-reading option[value="' + item.status + '"]').textContent;
+      return [
+        t('Publisher list ', '发布方列表 ') + ref, item.field, status,
+        item.change === 'known' ? t('Known URL', '已有网址') : t('Additional URL', '新增网址'),
+      ].join(' · ');
+    }
+    if (web.window) {
+      const w = web.window;
+      const match = {
+        inside: t('Inside', '范围内'), outside: t('Outside', '范围外'),
+        uncertain: t('Imprecise date', '日期不精确'), unknown: t('Unknown date', '日期不明'),
+      }[w.match];
+      return [
+        t('Date window', '检索时段') + (ref ? ' ' + ref : ''),
+        (w.since || '…') + ' – ' + (w.until || '…'),
+        w.field + ' (' + t(w.dateKind, dateLabels.get(w.dateKind) || w.dateKind) + ')',
+        match, changes[w.change],
+      ].filter(Boolean).join(' · ');
+    }
+    return '';
+  }
+
+  function appendAddress(node, web) {
+    if (web.origin || web.unidentified) node.append(originLine(web.origin || web.unidentified));
+    const text = discoveryLine(web);
+    if (text) {
+      const line = element('div', text, 'origin-line discovery');
+      const item = web.feed || web.headline;
+      if (item) line.title = 'SHA-256 · ' + item.sha256;
+      node.append(line);
+    }
+  }
+
+  function sourceLink(url, label) {
+    const link = element('a', label + new URL(url).host, 'source-link');
+    link.href = url;
     link.target = '_blank';
-    link.title = web.url;
+    link.title = url;
     link.rel = 'noopener noreferrer nofollow';
     link.referrerPolicy = 'no-referrer';
+    return link;
+  }
+
+  function locationLabel(range) {
+    return t('Source UTF-16 ', '原文 UTF-16 ') + '[' + range.start + ', ' + range.end + ')';
+  }
+
+  function searchLabels(name, web) {
+    if (!web) return name.normalize('NFKC').toLowerCase();
+    const origin = web.origin || web.unidentified;
+    return [
+      name, web.resultId, web.provider, web.publisher, web.origin?.collection,
+      origin && positionLabel(origin), origin && changes[origin.change],
+      new URL(web.url).host, discoveryLine(web), web.date, web.locator,
+      web.feed?.sha256, web.headline?.sha256,
+    ].join(' ').normalize('NFKC').toLowerCase();
+  }
+
+  function sourceInfo(web, references = []) {
+    const info = element('div', undefined, 'web-info');
+    const link = sourceLink(web.url, t('Open source · ', '查看原文 · '));
     const kind = t(web.dateKind || 'date', dateLabels.get(web.dateKind) || web.dateKind || '日期');
     const date = web.date ? kind + ' ' + web.date : '';
     const parts = [web.provider, web.publisher, date, web.resultId, web.locator].filter(Boolean);
     info.append(element('strong', labels[web.kind], 'source-kind'), link, parts.join(' · '));
-    if (web.origin) info.append(originLine(web.origin));
+    appendAddress(info, web);
     if (references.length > 1) {
       const details = element('details', undefined, 'origin-list');
       details.append(element('summary', references.length + t(' matching records for this passage', ' 条记录包含此片段')));
@@ -443,8 +551,8 @@
         if (!details.open || list.childElementCount) return;
         for (const ref of references) {
           const item = element('li');
-          if (ref.web.origin) item.append(originLine(ref.web.origin));
-          else item.textContent = t('Source without a search round', '未注明检索轮次的来源');
+          appendAddress(item, ref.web);
+          if (!item.childElementCount) item.textContent = t('Source without a search round', '未注明检索轮次的来源');
           list.append(item);
         }
       });
@@ -465,15 +573,15 @@
 
   function filterDocs() {
     const term = $('#filter-docs').value.trim().normalize('NFKC').toLowerCase();
+    const address = core.exactAddress(term);
     const rows = $$('#library-docs .doc');
     let visible = 0;
     for (const row of rows) {
       // A complete ID or row address is an exact lookup. A title containing
       // the ID, or R2 #10, must not appear when comparing R2 #1.
-      if (/^w[0-9a-f]{16}$/u.test(term)) row.hidden = row.dataset.result !== term;
-      else if (/^r[1-9]\d*(?: #[1-9]\d*)?$/u.test(term))
-        row.hidden = ![row.dataset.batch, row.dataset.address].includes(term);
-      else row.hidden = !row.dataset.search.includes(term);
+      row.hidden = address
+        ? !row.dataset.keys.split(' ').includes(address)
+        : !row.dataset.search.includes(term);
       if (!row.hidden) visible++;
     }
     $('#library-count').textContent = t(
@@ -481,6 +589,194 @@
       '显示 ' + visible + ' 份，共 ' + rows.length + ' 份资料',
     );
   }
+
+  // This list lives only in this tab and in explicit review downloads. It
+  // never becomes a document or enters the workspace autosave channel.
+  const review = { rows: [], selected: [], start: 0, pageSize: 16, status: () => '' };
+  const reviewFilters = ['#review-search', '#review-kind', '#review-reading', '#review-progress'];
+
+  function reviewMessage(en, zh) {
+    review.status = () => t(en, zh);
+    $('#review-message').textContent = review.status();
+  }
+
+  function reviewChannel(row) {
+    const { source } = row;
+    if (source.headline) return 'headline';
+    if (source.feed || source.window) return core.sourceChannel(source);
+    return row.reason;
+  }
+
+  function reviewCount() {
+    const total = review.rows.length;
+    const checked = review.rows.reduce((n, row) => n + Number(row.checked), 0);
+    const n = review.selected.length;
+    const until = Math.min(review.start + review.pageSize, n);
+    const range = n ? review.start + 1 + '–' + until : '0';
+    $('#review-count').textContent = t(
+      range + ' of ' + n + ' filtered · ' + checked + ' of ' + total + ' checked',
+      '筛选后第 ' + range + ' 条，共 ' + n + ' 条 · 已复核 ' + checked + ' / ' + total,
+    );
+    $('#show-review').hidden = total === 0;
+    $('#show-review').textContent = t('Review links', '复核线索') + ' · ' + (total - checked) + ' / ' + total;
+    const active = reviewFilters.slice(1).filter((key) => $(key).value).length;
+    $('#review-options').textContent = t('Filters', '筛选') + (active ? ' · ' + active : '');
+    $('#review-back').hidden = $('#review-next').hidden = n <= review.pageSize;
+    $('#review-back').disabled = !review.start;
+    $('#review-next').disabled = until >= n;
+    $('#review-download').disabled = !n;
+    $('#review-clear').disabled = !total;
+  }
+
+  function reviewCard(row) {
+    const { source, name } = row;
+    const card = element('article');
+    const body = element('div');
+    const reason = {
+      metadata: t('Title or metadata only', '仅标题或元数据'),
+      directory: t('Directory entry', '目录条目'),
+      link: t('Link only', '仅链接'),
+    }[row.reason];
+    body.append(
+      element('div', t('Line ', '原始行 ') + row.line + ' · ' + reason, 'small'),
+      element('h3', name),
+      sourceLink(source.url, t('Open link · ', '打开链接 · ')),
+    );
+    const sourceData = [source.provider, source.publisher, source.date, source.resultId];
+    body.append(element('div', sourceData.filter(Boolean).join(' · '), 'small'));
+    appendAddress(body, source);
+    const from = source.feed?.url || source.headline?.url;
+    if (from) body.append(sourceLink(from, t('Open original list · ', '打开原始列表 · ')));
+    if (byResult.has(source.resultId)) {
+      body.append(action(t('Compare indexed text', '对照已收录的文字'),
+        () => compareInLibrary(source.resultId), 'compare'));
+    }
+    const label = element('label', undefined, 'review-toggle');
+    const check = element('input');
+    check.type = 'checkbox';
+    check.checked = row.checked;
+    check.setAttribute('aria-label', t('Reviewed · ', '已复核 · ') + name);
+    check.addEventListener('change', () => {
+      row.checked = check.checked;
+      if (!$('#review-progress').value) return reviewCount();
+      const index = [...$('#review-list').children].indexOf(card);
+      const scroll = $('#review-list').scrollTop;
+      renderReview(review.start);
+      const toggles = $$('#review-list input');
+      const target = toggles[Math.min(index, toggles.length - 1)] || $('#review-progress');
+      $('#review-list').scrollTop = scroll;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'nearest' });
+    });
+    label.append(check, t('Reviewed', '已复核'));
+    card.append(body, label);
+    return card;
+  }
+
+  function renderReview(start = 0, keepScroll = false) {
+    const term = $('#review-search').value.trim().normalize('NFKC').toLowerCase();
+    const address = core.exactAddress(term);
+    const kind = $('#review-kind').value;
+    const progress = $('#review-progress').value;
+    const hasStatus = (!kind || kind === 'headline') && review.rows.some((row) => row.source.headline);
+    $('#read-field').hidden = !hasStatus;
+    if (!hasStatus) $('#review-reading').value = '';
+    const reading = $('#review-reading').value;
+    review.selected = review.rows.filter((row) => {
+      if (kind && reviewChannel(row) !== kind) return false;
+      if (reading && row.source.headline?.status !== reading) return false;
+      if (progress && row.checked !== (progress === 'checked')) return false;
+      if (address) return core.referenceKeys(row.source).includes(address);
+      return !term || searchLabels(row.name, row.source).includes(term);
+    });
+    const size = review.pageSize;
+    const last = Math.max(0, Math.ceil(review.selected.length / size) - 1) * size;
+    review.start = Math.min(last, Math.max(0, start));
+    const list = $('#review-list');
+    const scroll = list.scrollTop;
+    const visible = review.selected.slice(review.start, review.start + size);
+    list.replaceChildren(...visible.map(reviewCard));
+    if (!visible.length) list.append(element('p', review.rows.length
+      ? t('No links match these filters.', '当前筛选条件下没有线索。')
+      : t('Import hits.jsonl or load a saved list to begin.', '导入 hits.jsonl 或载入已保存的清单后即可开始。'),
+    'small'));
+    list.scrollTop = keepScroll ? scroll : 0;
+    $('#review-message').textContent = review.status();
+    reviewCount();
+  }
+
+  function resetReview() {
+    for (const key of reviewFilters) $(key).value = '';
+    renderReview();
+  }
+
+  function showReviewStart() {
+    $('#review-heading').focus({ preventScroll: true });
+    $('#view-review').scrollIntoView({ block: 'start' });
+  }
+
+  function openReview() {
+    $('#toast').classList.remove('show');
+    $('[data-view="review"]').click();
+    if (window.matchMedia('(max-width: 620px)').matches) return showReviewStart();
+    $('#review-search').focus();
+    $('#review-search').scrollIntoView({ block: 'center' });
+  }
+
+  function setReview(rows) {
+    const added = rows.length - review.rows.length;
+    const empty = !review.rows.length;
+    review.rows = rows;
+    if (rows.length && window.matchMedia('(max-width: 620px)').matches) {
+      if (empty || $('#view-review').classList.contains('active')) $('#review-tools').open = false;
+      if ($('#view-review').classList.contains('active')) showReviewStart();
+    }
+    if (added) resetReview();
+    else renderReview(review.start, true);
+    reviewMessage(added + ' new rows in the review list.', '复核清单新增 ' + added + ' 条记录。');
+  }
+
+  $('#show-review').addEventListener('click', openReview);
+  $('#review-options').addEventListener('click', () => {
+    const expanded = $('#review-filters').classList.toggle('expanded');
+    $('#review-options').setAttribute('aria-expanded', String(expanded));
+  });
+  $('#review-reset').addEventListener('click', resetReview);
+  for (const key of reviewFilters)
+    $(key).addEventListener(key === '#review-search' ? 'input' : 'change', () => renderReview());
+  $('#review-back').addEventListener('click', () => {
+    renderReview(review.start - review.pageSize);
+    if ($('#review-back').disabled) $('#review-next').focus();
+  });
+  $('#review-next').addEventListener('click', () => {
+    renderReview(review.start + review.pageSize);
+    if ($('#review-next').disabled) $('#review-back').focus();
+  });
+  $('#review-download').addEventListener('click', () => {
+    downloadJSON(core.exportReview(review.selected), 'local-rag-review.json');
+  });
+  $('#review-clear').addEventListener('click', () => {
+    if (!confirm(t('Clear this tab’s review list? Indexed documents will stay.',
+      '清空当前标签页的复核清单？已收录的文档会保留。'))) return;
+    review.rows = [];
+    $('#review-tools').open = true;
+    reviewMessage('Review list cleared.', '复核清单已清空。');
+    resetReview();
+  });
+  $('#review-import').addEventListener('click', () => $('#review-file').click());
+  $('#review-file').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      setReview(core.importReview(review.rows, data));
+    } catch {
+      reviewMessage('Could not load this review list. Choose local-rag-review.json.',
+        '无法载入此清单，请选择 local-rag-review.json。');
+    }
+  });
+  $('#review-add').addEventListener('click', () => $('#web-file').click());
 
   function chunkLabel(start, end = start) {
     return String(start + 1) + (end === start ? '' : '–' + (end + 1));
@@ -553,19 +849,8 @@
             row.dataset.batch = doc.web.origin.batch.toLowerCase();
             row.dataset.address = positionLabel(doc.web.origin).toLowerCase();
           }
-          row.dataset.search = [
-            doc.name,
-            doc.web?.resultId,
-            doc.web?.provider,
-            doc.web?.publisher,
-            doc.web?.origin?.collection,
-            doc.web?.origin ? positionLabel(doc.web.origin) : '',
-            doc.web?.origin ? changes[doc.web.origin.change] : '',
-            doc.web ? new URL(doc.web.url).host : '',
-          ]
-            .join(' ')
-            .normalize('NFKC')
-            .toLowerCase();
+          row.dataset.keys = core.referenceKeys(doc.web).join(' ');
+          row.dataset.search = searchLabels(doc.name, doc.web);
           if (doc.web) {
             info.append(sourceInfo(doc.web));
             if (doc.web.origin) {
@@ -598,15 +883,25 @@
     filterDocs();
   }
 
-  function evidenceText(text, excerpts) {
+  function evidenceText(hit, excerpts) {
+    const { text } = hit;
     const p = element('p');
     let cursor = 0;
     const quotes = excerpts
-      .map(({ sentence }) => ({ sentence, start: text.indexOf(sentence) }))
+      .map(({ sentence, sourceRange }) => ({
+        sentence,
+        start: sourceRange && hit.sourceRange
+          ? sourceRange.start - hit.sourceRange.start : text.indexOf(sentence),
+      }))
       .sort((a, b) => a.start - b.start);
     for (const { sentence, start } of quotes) {
       if (start < cursor) continue;
-      p.append(text.slice(cursor, start), element('mark', sentence));
+      const mark = element('mark', sentence);
+      if (hit.sourceRange) {
+        const offset = hit.sourceRange.start + start;
+        mark.title = locationLabel({ start: offset, end: offset + sentence.length });
+      }
+      p.append(text.slice(cursor, start), mark);
       cursor = start + sentence.length;
     }
     p.append(text.slice(cursor));
@@ -652,7 +947,8 @@
           t('Term coverage ', '词项覆盖率 ') +
             Math.round(hit.lexical * 100) +
             t('% · TF-IDF cosine ', '% · TF-IDF 余弦相似度 ') +
-            hit.similarity.toFixed(3),
+            hit.similarity.toFixed(3) +
+            (hit.sourceRange ? ' · ' + locationLabel(hit.sourceRange) : ''),
           'small',
         );
         const context = action(
@@ -664,7 +960,7 @@
           header,
           scores,
           evidenceText(
-            hit.text,
+            hit,
             excerpts.filter((e) => e.rank === rank),
           ),
           context,
@@ -769,16 +1065,19 @@
         ? t('No passage matched closely enough to quote. Review the ranked evidence below.', '没有匹配程度足够高的句子，请查看相关证据。')
         : t('No evidence matched this question yet.', '当前范围内还没有匹配该问题的证据。');
     }
-    for (const { sentence, rank } of excerpts) {
+    for (const { sentence, rank, sourceRange } of excerpts) {
       const source = hits[rank];
       const p = element('p');
       if (source.web) {
-        const origin = source.web.origin ? ' · ' + positionLabel(source.web.origin) : '';
+        const address = [source.web.origin && positionLabel(source.web.origin), recordLabel(source.web)]
+          .filter(Boolean).join(' · ');
+        const origin = address ? ' · ' + address : '';
         p.append(element('span', labels[source.web.kind] + origin + ' · ', 'source-kind'));
       }
       p.append(sentence + ' ');
       const label = '[' + (rank + 1) + '] ' + source.name + '#' + chunkLabel(source.position, source.endPosition);
       const citation = action(label, () => focus(rank, sentence), 'citation');
+      if (sourceRange) citation.title = locationLabel(sourceRange);
       citation.setAttribute('aria-label', label + ' · ' + sentence.slice(0, 80));
       p.append(citation);
       body.append(p);
@@ -893,7 +1192,7 @@
     ),
   );
   $('#export-workspace').addEventListener('click', exportWorkspace);
-  for (const selector of [scope, roundScope, changeScope])
+  for (const selector of [scope, roundScope, changeScope, channelScope])
     selector.addEventListener('change', refreshIndex);
   $('#filter-docs').addEventListener('input', filterDocs);
   $('#import-web').addEventListener('click', () => $('#web-file').click());
@@ -973,6 +1272,7 @@
     $('#toast').classList.remove('show');
     languageLabels();
     refreshOrigins();
+    renderReview(review.start, true);
     renderOverview();
     renderDocs(true);
     relabelResults?.();

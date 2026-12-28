@@ -535,3 +535,21 @@ test('manual review is separate from workspace storage and merges only identical
   assert.equal(saved[0].checked, true);
   assert.equal(saved.length, 2);
 });
+
+test('the publisher demo separates five excerpts or summaries from seven review rows', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const file = fs.readFileSync(path.join(__dirname, '../examples/discovery.jsonl'), 'utf8');
+  const batch = parse(file, core);
+  assert.equal(batch.lines, 12);
+  assert.equal(batch.docs.length, 5);
+  assert.equal(batch.review.length, 7);
+  const feedResults = selectedSearch(batch.docs, '"7.2 m/s"', { channel: 'feed' }).page();
+  assert.equal(feedResults.length, 1);
+  assert.equal(feedResults[0].references[0].web.feed.entry, 2);
+  const pending = batch.review.filter(({ source }) => source.headline?.status === 'pending');
+  assert.equal(pending.length, 4);
+  const lead = pending.find(({ source }) => core.referenceKeys(source).includes('h1#2'));
+  assert.equal(lead.line, 9);
+  assert.equal(batch.docs.filter((d) => d.web.resultId === lead.source.resultId).length, 3);
+});

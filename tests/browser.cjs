@@ -201,6 +201,86 @@ function exercise(width) {
   check($('#match-count').textContent === '1–1 of 1 matching chunk' &&
     $('.hit strong').textContent.includes('local-rag-guide.md'), 'Only the sample has a whole word API');
   fit();
+  const fresh = {
+    url: 'https://example.org/antarctic', result_id: 'W2222333344445555', publisher: 'Snow station',
+    source: 'feed/json', kind: 'feed_entry', title: 'Snow station', snippet: 'xtelescope. telescope.',
+  };
+  const feed = {
+    id: 'F1', ref: 'F1', entry: 1, field: 'text', sha256: collection,
+    change: 'new_url', start: 0, length: fresh.snippet.length,
+  };
+  const windowRow = {
+    ...fresh, source: 'hn', kind: 'search_result', snippet: 'New telescope data.',
+    window: { since: '2024-04-01', until: '2024-04-02', field: 'created_at_i',
+      date_kind: 'submitted', precision: 'day' },
+    window_id: 'D2', window_match: 'inside', window_change: 'new_url',
+  };
+  const linkRows = Array.from({ length: 18 }, (_, i) => ({
+    ...fresh, snippet: '', source: 'publisher/links', kind: 'outbound_link',
+    title: 'Unindexed firefly H1#1 ' + (i + 1), via: 'https://example.org/news',
+    headline: { id: 'H1', ref: 'H1', entry: i + 1, field: 'caption', sha256: collection,
+      read_status: i ? 'pending' : 'shared_page', change: 'known' },
+  }));
+  const batch = [
+    { ...fresh, feed }, { ...fresh, feed: { ...feed, entry: 10 } }, windowRow, ...linkRows,
+  ];
+  paste(batch);
+  check($('#web-status').textContent.includes('21 rows · 3 added'), 'Separate sources and leads');
+  check(!$('#channel-field').hidden, 'Show channel controls');
+  select('#channel-scope', 'feed');
+  check($('#chunk-count').textContent === '1', 'Group identical feed text without losing references');
+  ask('telescope');
+  check($('#answer').textContent.includes('F1#1'), 'Feed address on citation');
+  check($('.citation').title.endsWith('[12, 22)'), 'Exact source position');
+  click('.citation');
+  check($('mark[aria-current]').previousSibling.textContent === 'xtelescope. ', 'Highlight the correct occurrence');
+  check($('.hit .discovery').textContent.includes('F1#1'), 'Publisher position on hit');
+  fit();
+  select('#channel-scope', 'window');
+  check($('.hit .discovery').textContent.includes('D2'), 'Window on hit');
+  check($('.hit .discovery').textContent.includes('created_at_i'), 'Provider date field');
+  click('[data-view="library"]');
+  set('#filter-docs', 'F1 #1');
+  check($('#library-count').textContent.startsWith('1 of'), 'F1#1 must not match F1#10');
+  set('#filter-docs', 'D2');
+  check($('#library-count').textContent.startsWith('1 of'), 'Window lookup');
+  click('[data-view="ask"]');
+  select('#channel-scope', '');
+  ask('firefly');
+  check($('#match-count').textContent.startsWith('0 '), 'Titles in the review list cannot answer questions');
+  check(!$('#show-review').hidden, 'Unindexed rows can be reviewed');
+  click('#show-review');
+  check($('#view-review').classList.contains('active'), 'Review shortcut');
+  check(document.querySelectorAll('#review-list article').length === 16, 'Limit visible review rows');
+  check($('#review-count').textContent.includes('of 18'), 'Every row remains accessible');
+  check($('#review-list a').rel.includes('noreferrer'), 'Review link privacy');
+  fit();
+  click('#review-next');
+  check(document.querySelectorAll('#review-list article').length === 2, 'Review next page');
+  click('#review-list input');
+  check($('#review-count').textContent.includes('1 of 18 checked'), 'Progress count');
+  click('#language');
+  check($('#review-list input').checked && $('#review-count').textContent.includes('17–18'), 'Preserve checks and current page');
+  select('#review-progress', 'checked');
+  check($('#review-list h3').textContent.endsWith('17'), 'Review progress filter');
+  click('#review-reset');
+  set('#review-search', 'H1 #1');
+  check(document.querySelectorAll('#review-list article').length === 1, 'A label cannot impersonate an address');
+  check($('#review-list .discovery').textContent.includes('同页其他地址有摘录'), 'Shared page is not a direct quote');
+  set('#review-search', '');
+  select('#review-reading', 'pending');
+  check($('#review-count').textContent.includes('共 17 条'), 'Filter by read status');
+  fit();
+  click('#review-reset');
+  click('#language');
+  click('[data-view="ask"]');
+  paste(batch);
+  click('#show-review');
+  check($('#review-count').textContent.includes('1 of 18 checked'), 'Repeat imports keep progress without new copies');
+  click('#review-list .compare');
+  check($('#view-library').classList.contains('active') &&
+    $('#library-count').textContent.startsWith('3 of'), 'Inspect the indexed evidence for a link');
+  fit();
   return count;
 }
 
