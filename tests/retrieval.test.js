@@ -328,3 +328,35 @@ test('unquoted ranges keep original source text and respect available neighbors'
   }
   assert.equal(core.retrievalIndex(chunks).search('onomy').total, 0);
 });
+
+test('ranked matches and citations retain original newlines and UTF-16 ranges', () => {
+  const reference = ' \t🚀 Intro.\r\nWind speed 7.2 \t\r\nm/s today.\rA second line.\r\n ';
+  for (const size of [6, 9, 16, 80]) {
+    const parts = core.splitPassages(reference, size).map((p) => ({
+      ...p, references: [{ id: 'sample', name: 'Sample' }],
+    }));
+    const book = core.retrievalIndex(parts);
+    for (const query of ['"7.2 m/s"', 'second', 'speed']) {
+      const results = book.search(query);
+      const exported = core.exportMatches(query, results);
+      assert.ok(exported.matches.length && exported.passages.length);
+      for (const row of [...exported.matches, ...exported.passages]) {
+        const { start, end } = row.sourceRange;
+        assert.equal(reference.slice(start, end), row.text, query + ' at ' + size);
+      }
+      if (query.startsWith('"')) assert.ok(exported.passages[0].text.includes('7.2 \t\r\nm/s'));
+    }
+  }
+});
+
+test('source ranges identify the selected sentence even if its text occurs earlier inside a word', () => {
+  const source = '   xtelescope. telescope.';
+  const hits = book(source, 50).retrieve('telescope');
+  const [excerpt] = core.excerpts('telescope', hits);
+  assert.equal(excerpt.sentence, 'telescope.');
+  assert.equal(excerpt.sourceRange.start, source.lastIndexOf('telescope.'));
+  const custom = { text: 'telescope.', sourceRange: { start: 3, end: 13 } };
+  const [single] = core.retrievalIndex([custom]).retrieve('telescope');
+  assert.equal(single.sourceRange, undefined);
+  assert.equal(core.excerpts('telescope', [single])[0].sourceRange, undefined);
+});

@@ -65,7 +65,9 @@ function cosine(a, b) {
 const SOURCE = Symbol('passage source');
 
 function splitText(text, chunkSize, overlap = 0) {
-  return splitPassages(text, chunkSize, overlap).map((passage) => passage.text);
+  // Preserve the plain-string API's historical newline normalization.
+  const clean = text.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n');
+  return splitPassages(clean, chunkSize, overlap).map((passage) => passage.text);
 }
 
 function splitPassages(text, chunkSize, overlap = 0) {
@@ -77,10 +79,7 @@ function splitPassages(text, chunkSize, overlap = 0) {
   ) {
     throw new RangeError('Use a positive chunk size and nonnegative integer overlap');
   }
-  const clean = text
-    .replace(/\r\n?/g, '\n')
-    .replace(/[ \t]+\n/g, '\n')
-    .trim();
+  const clean = text.trim();
   if (!clean) return [];
   const segments = graphemes?.segment(clean);
   function nextBoundary(index) {
@@ -98,7 +97,7 @@ function splitPassages(text, chunkSize, overlap = 0) {
     return index;
   }
 
-  const source = { text: clean, chunkSize, ranges: [] };
+  const source = { text: clean, chunkSize, ranges: [], offset: text.length - text.trimStart().length };
   const parts = [];
   let start = 0;
   while (start < clean.length) {
@@ -107,6 +106,7 @@ function splitPassages(text, chunkSize, overlap = 0) {
       const window = clean.slice(start, end);
       const boundary = Math.max(
         window.lastIndexOf('\n'),
+        window.lastIndexOf('\r'),
         window.lastIndexOf('. '),
         window.lastIndexOf('。'),
         window.lastIndexOf('！'),
@@ -499,7 +499,14 @@ function retrievalIndex(chunks) {
         return matches.slice(offset, offset + limit).map(({ index, ...metrics }) => {
           const { [SOURCE]: source, ...chunk } = chunks[index];
           const hit = { ...chunk, ...metrics };
-          if (source && source.ranges.length > 1 && sourceOf(chunks[index])) {
+          delete hit.sourceRange;
+          if (source && sourceOf(chunks[index])) {
+            hit.sourceRange = {
+              start: source.offset + source.ranges[hit.position].start,
+              end: source.offset + source.ranges[hit.endPosition ?? hit.position].end,
+            };
+          }
+          if (hit.sourceRange && source.ranges.length > 1) {
             const { value, ranges, wordRanges } = wordLayout(source);
             const last = hit.endPosition ?? hit.position;
             const { start } = ranges[hit.position];
@@ -527,21 +534,21 @@ function retrievalIndex(chunks) {
 function quoteCandidates(hit, phrases) {
   const { text } = hit;
   const sentences = text
-    .split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/u)
+    .split(/(?<=[.!?])\s+|(?<=[。！？])|[\r\n]+/u)
     .map((s) => s.trim())
     .filter(Boolean);
-  if (!phrases.length || !sentences.length) return sentences;
   let cursor = 0;
   const ranges = sentences.map((s) => {
     const start = text.indexOf(s, cursor);
     cursor = start + s.length;
     return { start, end: cursor };
   });
+  if (!phrases.length || !sentences.length) return ranges;
   const view = layout({ text, ranges }, edges.get(hit));
   const width = phrases.length === 1 ? phrases[0].length : 0;
   const candidates = [];
   for (const [left, right] of matchRanges(view, phrases, 0, ranges.length, width)) {
-    candidates.push(text.slice(ranges[left].start, ranges[right].end));
+    candidates.push({ start: ranges[left].start, end: ranges[right].end });
   }
   return candidates;
 }
@@ -569,7 +576,8 @@ function excerpts(query, hits, limit = 4) {
     if (!phrases.length && (coverage < 0.18 || relative < 0.44)) return;
     const sentences = quoteCandidates(hit, phrases);
     const bounds = edges.get(hit);
-    for (const [index, sentence] of sentences.entries()) {
+    for (const [index, span] of sentences.entries()) {
+      const sentence = hit.text.slice(span.start, span.end);
       let text = sentence;
       if (!phrases.length && bounds && (bounds.prefix || bounds.suffix)) {
         const folded = fold(sentence);
@@ -597,19 +605,22 @@ function excerpts(query, hits, limit = 4) {
         0.6 * coverage +
         0.45 * relative +
         (context ? (0.5 * singles) / han.size : 0);
-      candidates.push({ sentence, rank, matches, strength });
+      const located = hit.sourceRange ? {
+        sourceRange: { start: hit.sourceRange.start + span.start, end: hit.sourceRange.start + span.end },
+      } : {};
+      candidates.push({ sentence, rank, matches, strength, ...located });
     }
   });
   candidates.sort((a, b) => b.strength - a.strength || a.rank - b.rank);
   const seen = new Set();
   const best = candidates[0]?.strength || 0;
   const selected = [];
-  for (const { sentence, rank, matches, strength } of candidates) {
+  for (const { sentence, rank, matches, strength, sourceRange } of candidates) {
     if (strength < 0.4 * best || selected.length >= limit) break;
     const key = normalized(sentence);
     if (seen.has(key)) continue;
     seen.add(key);
-    selected.push({ sentence, rank, matches });
+    selected.push({ sentence, rank, matches, ...(sourceRange && { sourceRange }) });
   }
   return selected;
 }
@@ -665,8 +676,8 @@ function sourceOverview(docs) {
 function exportMatches(query, results, settings, filters = {}) {
   const { kind = 'all', collection = '', batch = '', change = '' } = filters;
   const options = normalizeSettings(settings);
-  const passages = excerpts(query, results.page(0, options.topK)).map(({ sentence, rank }) => ({
-    text: sentence, rank: rank + 1,
+  const passages = excerpts(query, results.page(0, options.topK)).map(({ sentence, rank, sourceRange }) => ({
+    text: sentence, rank: rank + 1, ...(sourceRange && { sourceRange }),
   }));
   const sources = new Map();
   const matches = [];
@@ -688,6 +699,7 @@ function exportMatches(query, results, settings, filters = {}) {
         chunk: hit.position + 1,
         ...(hit.endPosition != null ? { endChunk: hit.endPosition + 1 } : {}),
         sourceIds: ids,
+        ...(hit.sourceRange && { sourceRange: hit.sourceRange }),
         text: hit.text,
         score: hit.score,
         termCoverage: hit.lexical,
