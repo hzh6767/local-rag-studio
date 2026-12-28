@@ -22,16 +22,36 @@ The denominator of each count is the full question count for its language. MRR i
 | Correct paragraph first | 2,321 | 2,492 | 5,412 | 6,257 |
 | Correct paragraph in first six | 2,504 | 2,557 | 6,760 | 7,385 |
 | MRR at six | 0.9322 | 0.9810 | 0.7356 | 0.8331 |
-| Cited the annotated paragraph | 2,487 | 2,534 | 6,531 | 6,964 |
+| Cited the annotated paragraph | 2,487 | 2,534 | 6,531 | 6,965 |
 | Reference string in a passage from that paragraph | 2,163 | 2,281 | 6,012 | 6,522 |
 | Cited only other paragraphs | 83 | 28 | 1,512 | 888 |
-| No passage selected | 0 | 8 | 3 | 194 |
+| No passage selected | 0 | 8 | 3 | 193 |
 
 The reference-string check ignores case, differences in whitespace and Unicode compatibility forms. It looks for any annotated answer as a substring in a cited sentence from the expected paragraph. A short string can appear by chance. The sentence may be incomplete, and another paragraph may be equally valid. Review passages in context before using them as evidence.
 
 The new selection rule leaves more questions without automatic quotes. Users can still inspect all matching chunks. The datasets have answerable questions, so these results do not measure rejection of unanswerable requests or general web coverage.
 
-## Reproduce
+Version 1.3.0 reproduced the 1.2.0 first-place, first-six and reference-string counts in both languages. A quoted string spanning two sentences yielded one more citation from the annotated English paragraph. The quote did not contain a reference answer. This accounts for the change from 6,964 to 6,965 citations of an expected paragraph and from 194 to 193 abstentions.
+
+## Exact phrases at chunk boundaries
+
+This separate stress test places each example at every UTF-16 cut from the beginning to the end of the example. It covers 14 positive and 14 negative templates, including accented characters, Han text, emoji, astral letters, decimal numbers, dates, line breaks and multiple quoted phrases. Chunk sizes are 180, 480 and 900. Overlaps are 0, 1, 8, 80 and the maximum allowed for that size.
+
+| Check | Cases | 1.2.0 | 1.3.0 |
+| --- | ---: | ---: | ---: |
+| Positive examples retrieved | 2,115 | 1,518 | 2,115 |
+| Positive examples with a verbatim excerpt | 2,115 | 1,302 | 2,115 |
+| Negative examples incorrectly retrieved | 1,770 | 285 | 0 |
+
+Each case has one document. A retrieval counts if it yields any matching passage. The program also checks that each hit occurs verbatim in its input and that every excerpt occurs in the cited hit. The templates were written to reproduce known failures. Multiple placements of a template are correlated. These counts describe this fixture only and cannot predict the fraction of real-world queries that will be answered.
+
+~~~sh
+node scripts/measure-boundaries.cjs
+git show v1.2.0:rag-core.js > /tmp/rag-120.cjs
+node scripts/measure-boundaries.cjs /tmp/rag-120.cjs
+~~~
+
+## Reproduce the paragraph benchmark
 
 Use Node.js 18 or newer. The measurements above used Node.js 24.22.3. Download [cmrc2018_dev.json](https://raw.githubusercontent.com/ymcui/cmrc2018/master/squad-style-data/cmrc2018_dev.json) and [dev-v1.1.json](https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json) locally. The tool accepts absolute paths and makes no requests.
 
