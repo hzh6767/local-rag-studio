@@ -1,51 +1,36 @@
 # Local RAG Studio
 
-[中文使用说明](docs/zh.md) · [Download](https://raw.githubusercontent.com/hzh6767/local-rag-studio/34137d1f3597d9be071e0abbcef2ce34ff0893aa/dist/Local-RAG-Studio-1.1.0.zip) · [Release notes](docs/releases/v1.1.0.md) · [Retrieval benchmark](docs/retrieval.md)
+[中文使用说明](docs/zh.md) · [Download 1.2.0](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.2.0/dist/Local-RAG-Studio-1.2.0.zip) · [Checksums](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.2.0/dist/SHA256SUMS.txt) · [Release notes](docs/releases/v1.2.0.md) · [Retrieval benchmark](docs/retrieval.md)
 
-A local-first retrieval-augmented generation workspace that runs entirely in the browser. Import text or Markdown documents, split them into overlapping chunks, build a searchable index, ask questions, inspect ranked evidence, and export the whole workspace as JSON.
+Search documents and compare evidence from several web searches in your browser. Each cited passage links to its exact chunk. The app uses a local text index and quotes matching sentences. It needs no account, API key, remote model or server.
 
-## Why this project exists
+## Try it offline
 
-Many RAG demos hide the important parts behind a hosted API. Local RAG Studio makes the pipeline visible: document ingestion, chunking, indexing, retrieval scoring, citation assembly, answer synthesis, and evaluation are all inspectable from one screen.
+1. Download the [standalone ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.2.0/dist/Local-RAG-Studio-1.2.0.zip), extract it and open `Local-RAG-Studio.html`. The interface follows your browser language. Select **中文** or **English** to change it.
+2. Choose **Import web evidence** and select [examples/hits.jsonl](examples/hits.jsonl). The fictional station in this file appears in two search rounds. You should see nine sources and eight distinct entries used for ranking in an empty library.
+3. In **Source overview**, select **Additional evidence** under R2. Search for `"7.2 m/s"`. Select the citation to see the sentence highlighted in the original record `R2 #1`.
+4. Choose **Compare all 3 records for this URL in the library** to see the earlier `6.5 m/s` reading and the revised text. In a real search the same page may return different snippets for different queries. Check the publisher before concluding the page changed.
 
-## Features
+You can also open `index.html` with the four source scripts beside it. For a local HTTP server, run `python -m http.server 8080 --bind 127.0.0.1` in this directory and visit `http://127.0.0.1:8080/`.
 
-- Drag-and-drop or paste TXT, Markdown, CSV, JSON, and source files
-- Configurable chunk size and overlap
-- Sparse TF-IDF search with term coverage, quoted phrases and exact ISO dates
-- Source citations with document name, chunk number, and relevance score
-- Local extractive answer synthesis without an API key
-- Provider adapter settings placeholder (not functional in this static build)
-- Page through every matching chunk and adjust the evidence depth and ranking weights
-- Built-in evaluation set with hit-rate and mean reciprocal rank
-- Indexed-document explorer with document deletion
-- Workspace persistence in localStorage
-- JSON workspace export and import with document merging
-- Import Wide Web Search JSONL with links, passage locations and a source-type filter
-- Responsive keyboard-friendly interface
+## Review a web search
 
-## Run
+[Wide Web Search 1.4](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.4.0) writes `hits.jsonl` for each search and can combine saved reports. Here is how to recreate the sample with its standalone Python program. The demo and combine commands make no network requests.
 
-Download [Local RAG Studio 1.1.0](https://raw.githubusercontent.com/hzh6767/local-rag-studio/34137d1f3597d9be071e0abbcef2ce34ff0893aa/dist/Local-RAG-Studio-1.1.0.zip) and open the standalone HTML file. Alternatively, open `index.html` from the source directory with its four scripts beside it. No build step, server, account, dependency, telemetry, or API key is required.
+~~~sh
+python wide-web-search.pyz demo --discovery --out research/first
+python wide-web-search.pyz demo --update --out research/second
+python wide-web-search.pyz combine research/first research/second --out research/both
+python wide-web-search.pyz verify research/both --json
+~~~
 
-For a local HTTP server you can use any static server, for example:
+Use **Import web evidence** with `research/both/hits.jsonl`. If the browser cannot read the file, expand **Paste search records** and paste one complete JSON object per line. A malformed record stops the import and identifies the line. Reimporting an identical file skips existing records.
 
-```bash
-python -m http.server 8080
-```
-
-Then open `http://localhost:8080`.
-
-To build a portable copy from this repository, run `npm run package` with Node.js 18 or newer. It embeds the four application scripts and license in `dist/Local-RAG-Studio.html`. It never reads your saved workspace or includes documents in the build.
-
-## Review a web search offline
-
-1. Run [Wide Web Search](https://github.com/hzh6767/ai-trend-portfolio/tree/master/skills/wide-web-search) on a public topic, or run its offline demo.
-2. Select **Import web evidence** and choose `hits.jsonl` from the run directory. If file access is unavailable, expand **Paste search records** and paste one complete JSON object per line. The app displays counts of added excerpts, snippets, duplicates and rows without usable text. A malformed text record stops the entire batch and reports its line number.
-3. Select **Page excerpts** to restrict retrieval to passages marked as read by the search tool. **Supplied excerpts** came from an import. **Search snippets** are summaries. The selector also affects the built-in evaluation.
-4. Select a citation to inspect its highlighted sentence and source. The document library filter accepts a title, host or result ID. To check a passage against its origin, use **Open source**. That action opens the publisher in a new tab.
-
-The importer keeps distinct text and provenance, including the recorded URL, provider, result ID, date type and passage location when present. It ignores titles without text and unvisited directory links. A merged `results.jsonl` only exposes summaries. The original `hits.jsonl` is preferable when you need to distinguish multiple passages from the same page. Imported labels are claims made by the file. Check the URL, date and wording independently. Query logs, rank history, URL-only leads and coverage gaps remain in the search tool's own report.
+- **Source overview** shows imported material across the entire library. A record with both an excerpt and a different snippet counts as two sources but one observation. Only observations with usable text appear here. The original `report.html` lists URL-only leads, unsuccessful searches and remaining work.
+- **Search and evaluate in** separates search snippets, page excerpts, supplied excerpts and local documents. `results.jsonl` contains summaries and cannot identify the original passage or round. Prefer `hits.jsonl`.
+- **Report and search round** selects a combined collection or one of its inputs. R1 and R2 follow input order. **Compared with earlier rounds** can select new URLs, new evidence at known URLs or repeats. Each selected record must meet all active filters. The importer groups identical text, title and source metadata for ranking and keeps each matching observation for citation.
+- **Document Library** accepts a title, host, full result ID, report identifier, round or exact address such as `R2 #1`. Round numbers can recur across reports. Check the report ID in each entry. **Open source** visits the recorded URL in a new tab. Source labels and dates come from the import file.
+- **Export matches** saves `local-rag-matches.json`. It includes the submitted question, settings, filters, all ranked chunks, first-page passages and matching source metadata. Each `passages[].rank` maps to a one-based `matches[].rank`. Each `matches[].sourceIds` entry links to a record in `sources`. An edited question takes effect after you search again. Choose **Export JSON** for a file you can restore.
 
 ## Restore or merge a workspace
 
@@ -90,17 +75,13 @@ If the browser cannot save a change, the workspace stays available in the curren
 - `README.md` — architecture and usage guide
 - `LICENSE` — MIT license
 
-## Tests
+## Tests and packaging
 
-The retrieval core has no dependencies; run its tests with Node.js 18 or newer:
+Run `npm test` with Node.js 18 or newer. The tests have no npm dependencies. Set `CHROME_BIN` to your Chrome or Chromium executable to include browser interactions with the portable file at 320, 768 and 1,280 pixels. Linux GitHub Actions runs those checks automatically.
 
-```bash
-npm test
-```
+Run `npm run package` for `dist/Local-RAG-Studio.html`. It embeds the four scripts and license. For the complete release ZIP and SHA-256 checksums, run `python scripts/release.py` with Python 3.10+ and Node.js 18+. The release script uses a fixed list of application and documentation files, normalizes line endings and fixes archive metadata. Local documents and browser storage stay out of the build.
 
-## Security notes
-
-Imported content is rendered through text nodes rather than HTML. API secrets are not stored or required.
+Imported text is displayed through text nodes. Treat content from external sources as untrusted, particularly when forwarding retrieved passages to an AI.
 
 ## License
 

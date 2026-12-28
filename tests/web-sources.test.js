@@ -351,3 +351,27 @@ test('the overview counts observations once when the same hit contributed two te
     { collection, batch: 'R2', urls: 1, observations: 2, new_url: 0, new_evidence: 1, repeat: 1 },
   ]);
 });
+
+test('the included two-round example is searchable offline and lists every observation', () => {
+  const { readFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const raw = readFileSync(join(__dirname, '..', 'examples', 'hits.jsonl'), 'utf8');
+  const imported = parse(raw, core);
+  const docs = combine([], imported);
+  assert.equal(docs.length, 9);
+  assert.equal(combine(docs, imported).length, 9);
+  assert.equal(core.selectEvidence(docs).length, 8);
+  const { rounds } = core.sourceOverview(docs);
+  assert.deepEqual(
+    rounds.map(({ batch, urls, observations, new_url, new_evidence, repeat }) =>
+      [batch, urls, observations, new_url, new_evidence, repeat]),
+    [['R1', 5, 6, 6, 0, 0], ['R2', 3, 3, 1, 1, 1]],
+  );
+  const selected = core.selectEvidence(docs, { batch: 'R2', change: 'new_evidence' });
+  assert.equal(selected.length, 1);
+  assert.match(selected[0].doc.text, /7\.2 m\/s/);
+  assert.equal(selected[0].doc.web.origin.originalHit, 1);
+  const copies = docs.filter((item) => item.web.resultId === selected[0].doc.web.resultId);
+  assert.equal(copies.length, 3);
+  assert.ok(copies.some((item) => item.text.includes('6.5 m/s')));
+});

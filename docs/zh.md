@@ -1,54 +1,63 @@
 # Local RAG Studio 中文使用说明
 
-[下载单文件版](https://raw.githubusercontent.com/hzh6767/local-rag-studio/34137d1f3597d9be071e0abbcef2ce34ff0893aa/dist/Local-RAG-Studio-1.1.0.zip) · [本版说明](releases/v1.1.0.md) · [多源搜索工具](https://github.com/hzh6767/ai-trend-portfolio/tree/master/skills/wide-web-search) · [检索测试与复测方法](retrieval.md)
+[下载 1.2.0 独立 ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.2.0/dist/Local-RAG-Studio-1.2.0.zip) · [校验值](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.2.0/dist/SHA256SUMS.txt) · [本版说明](releases/v1.2.0.md) · [多源搜索工具](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.4.0) · [检索测试](retrieval.md)
 
-这是一个在浏览器里运行的本地知识库。可以搜索自己的笔记，也可以在导入网页搜索记录后离线核对资料。程序会从原文或摘要中摘取相关句子，所有计算都在本地完成。
+程序在浏览器中搜索文档，按相关性排列片段，从中摘出原句并注明出处。导入、索引、检索和核对记录都能离线完成。打开来源链接时会访问相应网站。
 
 ## 第一次使用
 
-1. 下载发布页中的独立 ZIP，解压后用浏览器打开 `Local-RAG-Studio.html`。使用源代码时，保留同一目录的四个脚本，打开 `index.html`。
-2. 用 **Load sample** 载入示例，输入 `privacy` 后点 **Search**。点击答案下方的引用，刚才的那句话会在证据区高亮显示。
-3. 用 **Inspect in library** 定位到文档中的相应片段。按 **Previous** 或 **Next** 查看上下文。
-4. 将 TXT、Markdown 等文件拖入 **Drop files here**，或者在 **Paste a note** 里粘贴文字并点 **Add pasted note**。每份文本最多 500,000 个 UTF-16 代码单元，部分表情占两个。
+1. 下载并解压 ZIP，打开 `Local-RAG-Studio.html`。若使用源代码，请保留同一目录的四个脚本并打开 `index.html`。界面默认跟随浏览器语言，点 **中文** 即可切换。
+2. 点 **载入示例**，输入 `privacy` 后点 **搜索**。点引用定位高亮的原句，再点 **在文档库查看**，用 **上一段** 和 **下一段** 核对上下文。
+3. 可将 TXT、Markdown 等文件拖入虚线框，或者粘贴文字后点 **添加笔记**。每份资料最多 500,000 个 UTF-16 代码单元，部分表情占两个。普通 JSON 文件拖入虚线框后会作为正文检索。
+4. 手机上再次打开已保存的知识库，可以点 **直接搜索已有资料**。切换语言会保留问题、检索范围、结果页码、高亮和已展开的原文。
 
-## 查一批网页资料
+## 试着对照两次搜索
 
-例如将 Wide Web Search 的单文件程序下载到本地，在它所在的目录用 Python 3.10 或更新的版本运行以下命令。
+1. 点击 **导入网页证据**，选择 ZIP 内的 `examples/hits.jsonl`。示例是一座虚构观测站的两轮检索结果。空库导入后有 9 份网页资料，重复的两份合并参与排序，因此共有 8 份参与排序。
+2. 打开 **来源概览**。第二轮 R2 有一个新网址、一条旧网址的新内容和一条重复记录。点击 **旧网址的新内容**，检索范围会自动切换。
+3. 搜索 `"7.2 m/s"`，点击引用查看记录 `R2 #1`。选择 **在文档库对照此网址的全部 3 条记录**，可以同时看到第一轮的 `6.5 m/s` 和第二轮的 `7.2 m/s`。真实搜索里的摘要可能随检索词变化，认定网页已更正前请打开来源核实。
+4. 回到 **提问与检索**，把报告与轮次、变化类型都切回全部，搜索 `"HF-29"`，展开 **2 条记录包含此片段**，核对重复内容各自的出处。
+
+## 导入自己的网页记录
+
+下载 [Wide Web Search 1.4](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.4.0) 的单文件程序，用 Python 3.10 或更新版本运行。下列两轮检索会把查询发给公开搜索服务。合并和校验在本机完成。可按安装方式将 `python` 换成 `python3` 或 `py -3`。
 
 ~~~sh
-python wide-web-search.pyz demo --out research/demo
-python wide-web-search.pyz search "嫦娥六号" --alias "Chang'e 6" --detail "2024-06-25" --detail "月球背面" --out research/moon
+python wide-web-search.pyz search "嫦娥六号" --alias "Chang'e 6" --out research/first
+python wide-web-search.pyz search "嫦娥六号" --detail "2024-06-25" --detail "月球背面" --out research/second
+python wide-web-search.pyz combine research/first research/second --out research/both
+python wide-web-search.pyz verify research/both --json
 ~~~
 
-第一条用离线示例演示。第二条会把检索词发给所选的公开搜索服务。可根据实际环境将 `python` 换成 `python3` 或 `py -3`。
+在知识库点击 **导入网页证据**，选择 `research/both/hits.jsonl`。浏览器无法读取文件时可展开 **粘贴检索记录**，每行粘贴一条完整的 JSON 记录。格式错误时会显示行号并停止整批导入。已导入的同一份记录会跳过。
 
-在本地知识库里点 **Import web evidence**，选择输出目录里的 `hits.jsonl`。如果浏览器无法读取文件，也可以用文本编辑器打开它，在 **Paste search records** 中粘贴完整记录，每行一条，再点 **Import pasted records**。导入后，**Search and evaluate in** 可以限定查找范围。
-
-| 选项 | 内容 |
+| 检索与评测范围 | 内容 |
 | --- | --- |
-| All sources | 所有已导入的文本 |
-| Local documents | 本地文件和粘贴的笔记 |
-| Search snippets | 搜索摘要，可能不完整 |
-| Page excerpts | 搜索工具记录的网页摘录 |
-| Supplied excerpts | 其他工具或用户提供的摘录 |
+| 全部来源 | 当前库里的全部资料，仍受轮次和变化类型限制 |
+| 本地文档 | 普通文件和笔记 |
+| 搜索摘要 | 可能省略上下文或被截断的文本 |
+| 网页摘录 | 搜索工具标注为读取网页后摘出的文字 |
+| 手工导入的摘录 | 其他工具或用户提供的摘录 |
 
-直接执行搜索通常只产生摘要。需要查看网页原句时，先按搜索工具的说明使用 `read` 选择可信站点，再导入新目录里的 `hits.jsonl`。把 `results.jsonl` 导入本地知识库时，只把其中的文字当作摘要。
+直接检索一般只得到摘要。需要原文时，请按搜索工具的说明用 `read` 读取选定站点，再导入新目录的 `hits.jsonl`。`results.jsonl` 只能提供汇总摘要，不能还原每条摘录的检索轮次。只有标题的网址、候选官网与未完成查询仍保留在原报告 `report.html` 中。
 
-**Open source** 会在新标签页访问对应站点。导入文件里的标注由文件提供，核实事实时还需打开原文检查上下文和日期。只带标题的网址、百科外链和候选官网不会变成正文证据。原检索报告 `report.html` 仍然保留这些线索和未完成的查询。
+**来源概览** 统计整个库，与当前筛选无关。一次检索命中可能同时提供摘要和不同的摘录，因此可产生两份资料，轮次中只计一条记录。轮次顺序由合并时的输入顺序决定。来源类型、轮次和变化筛选必须在同一条记录上同时成立。文档名、正文和来源信息完全相同的网页资料只参与一次排序，各次检索位置仍然保留。
 
 ## 减少遗漏与误引
 
-- 用双引号指定原文，例如 `“月球背面”`。单独输入 `2024-06-25` 会匹配完整日期。如果原文用了其他日期格式，也请试试其他写法。
-- **Chunks per page** 决定每页匹配数。自动摘录在第一页选句，最多四句。匹配过少时不会强行凑出答案。下方的 **Next** 可以继续查看所有匹配片段。
-- 搜不到横跨片段边界的短语时，展开 **Retrieval settings**，试着调大 **Chunk size** 和 **Overlap**。检索只匹配文字相关性，可能漏掉同义改写。
-- **Document Library** 可通过文档名、网站主机名或 W 开头的结果编号筛选。点击引用后仍可返回原始片段查看。
+- 用双引号指定短语，例如 `“月球背面”`。单独输入 `2024-06-25` 会匹配完整日期。若原文使用其他日期格式，也请尝试其他写法。
+- **每页片段数** 决定第一页用于选句的范围。自动摘录最多四句，匹配太弱时可以直接查看下方的 **相关证据**。按 **下一页** 可以继续查看匹配片段。
+- 搜不到跨片段的短语时，展开 **检索设置**，尝试增大 **片段长度** 和 **重叠长度**。检索可能漏掉同义改写，得分只表示文字相关性。
+- **文档库** 支持文档名、主机名、结果编号、报告编号、轮次或精确位置，例如 `R2 #1`。不同报告都可能有 R2，请同时查看报告编号。
 
-## 保存与恢复
+## 导出、保存与恢复
 
-内容保存在当前浏览器。浏览器隐私设置、文件地址、存储额度或清理操作都可能影响本地存储。用 **Export JSON** 保存资料，用 **Import workspace** 恢复或合并。JSON 包含文档正文和来源网址，分享前请检查。
+**导出匹配结果** 保存已经提交的问题、检索设置、筛选、所有页的匹配片段、引用和对应来源。修改问题后记得再次搜索。文件中 `passages` 的 `rank` 对应 `matches` 的排名，`sourceIds` 可在 `sources` 中找到每条原始记录。这份结果用于复核。要迁移完整文档库，请用 **导出 JSON** 或 **导出工作区**，在另一台设备用 **导入工作区** 恢复或合并。导出的文件可能包含私密资料和链接，分享前请先检查。
 
-多标签页修改不同笔记时，程序会尝试合并。遇到无法合并的改动会暂停自动保存。这时可先导出当前标签页，再选择 **Use saved copy** 读取已保存的版本，或选择 **Save this tab instead** 用当前标签页内容替换。覆盖前会要求确认。若直接打开文件时无法持久保存，可在解压目录下用 `python -m http.server 8080 --bind 127.0.0.1` 启动本机服务。
+浏览器隐私设置、文件路径、存储额度或清理操作都会影响本地保存。若提示修改只保留在当前标签页，关闭前请导出工作区。不同标签页修改不同笔记时，程序会尝试合并。发生冲突时自动保存会暂停。先导出当前标签页，再选择 **使用已保存的版本** 或 **改用当前标签页的版本**。
+
+若直接打开文件时无法持久保存，可在解压目录运行 `python -m http.server 8080 --bind 127.0.0.1`，随后打开 `http://127.0.0.1:8080/Local-RAG-Studio.html`。不同地址的本地存储相互独立。
 
 ## 本地构建
 
-开发者使用 Node.js 18 或更新版本执行 `npm test` 和 `npm run package`。生成的 `dist/Local-RAG-Studio.html` 包含应用及许可证。构建过程不会读取浏览器里保存的文档。
+在源代码目录用 Node.js 18 或更新版本运行 `npm test` 和 `npm run package`。生成的 `dist/Local-RAG-Studio.html` 包含应用及许可证。指定 `CHROME_BIN` 后会运行三种窗口宽度的浏览器测试。使用 Python 3.10 或更新版本执行 `python scripts/release.py`，可生成完整 ZIP 和校验值。

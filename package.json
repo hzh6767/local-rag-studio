@@ -1,6 +1,6 @@
 {
   "name": "local-rag-studio",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A local-first RAG workspace with ingestion, hybrid retrieval, citations, and evaluation",
   "main": "rag-core.js",
   "scripts": {
