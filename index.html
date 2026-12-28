@@ -147,6 +147,7 @@
       }
       .field {
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         gap: 6px;
         margin-top: 13px;
       }
@@ -261,6 +262,14 @@
         color: #d9e8f7;
         white-space: pre-wrap;
       }
+      .pdf-context {
+        display: block;
+        font-size: .86rem;
+        margin: 5px 0;
+        padding: 3px 10px;
+        color: #b5c6df;
+        border-left: 2px solid #516988;
+      }
       .citation {
         display: inline-block;
         margin: 2px 4px 2px 0;
@@ -334,13 +343,13 @@
         color: var(--accent);
         font-size: 1.5rem;
       }
-      #source-totals, #source-rounds {
+      #source-totals, #source-rounds, #pdf-editions {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
         gap: 12px;
         margin-top: 14px;
       }
-      #source-rounds {
+      #source-rounds, #pdf-editions {
         grid-template-columns: repeat(auto-fit, minmax(min(272px, 100%), 1fr));
       }
       #view-overview .panel h2:not(:first-child) {
@@ -354,6 +363,16 @@
         border-radius: 10px;
         overflow-wrap: anywhere;
       }
+      #pdf-overview, #pdf-controls { margin-top: 14px; }
+      /* WebKit includes a grid select's longest option in the page width. */
+      #pdf-controls .field:not([hidden]) { display: block; min-width: 0; }
+      #pdf-controls label { display: block; margin-bottom: 6px; }
+      #pdf-selected { overflow-wrap: anywhere; margin: 6px 0; }
+      #pdf-controls select { width: 100%; min-width: 0; max-width: 100%; font: inherit; text-overflow: ellipsis; }
+      .pdf-origin { color: var(--ink); margin: 6px 0; font-size: .82rem; overflow-wrap: anywhere; }
+      .pdf-origin summary { cursor: pointer; color: var(--accent); }
+      .pdf-origin p { margin: 5px 0; }
+      .pdf-origin code { white-space: normal; word-break: break-all; }
       .round-card h3 {
         font-size: 1rem;
         margin: 0;
@@ -996,7 +1015,7 @@
                   <option value="local" data-zh="本地文档">Local documents</option>
                   <option value="snippet" data-zh="搜索摘要">Search snippets</option>
                   <option value="excerpt" data-zh="网页摘录">Page excerpts</option>
-                  <option value="supplied" data-zh="手工导入的摘录">Supplied excerpts</option>
+                  <option value="supplied" data-zh="导入的摘录">Supplied excerpts</option>
                 </select>
               </div>
               <div class="field" id="channel-field" hidden>
@@ -1005,8 +1024,20 @@
                   <option value="" data-zh="不限渠道">All channels</option>
                   <option value="feed" data-zh="订阅源">Feeds</option>
                   <option value="window" data-zh="分时段搜索">Date windows</option>
+                  <option value="pdf" data-zh="PDF 摘录">PDF excerpts</option>
                   <option value="other" data-zh="其他网页记录">Other web records</option>
                 </select>
+              </div>
+              <div id="pdf-controls" hidden>
+                <div class="field">
+                  <label for="pdf-scope" data-zh="PDF 文件与版本">PDF file and edition</label>
+                  <select id="pdf-scope" autocomplete="off" aria-describedby="pdf-selected"></select>
+                  <p class="small" id="pdf-selected" hidden></p>
+                </div>
+                <div class="field" id="pdf-page-field" hidden>
+                  <label for="pdf-page" data-zh="有摘录的物理页码">Physical page with excerpts</label>
+                  <select id="pdf-page" autocomplete="off"></select>
+                </div>
               </div>
               <div id="origin-controls" hidden>
                 <div class="field">
@@ -1085,7 +1116,7 @@
             Inspect chunk boundaries and remove a source without losing the rest of the workspace.
           </p>
           <div class="field">
-            <label for="filter-docs" data-zh="按标题、主机名、编号或来源位置筛选（例如 R2 #1、F1#2、D6）">Filter by title, host, ID or address (R2 #1, F1#2, D6)</label>
+            <label for="filter-docs" data-zh="按标题、主机名、编号或来源位置筛选（例如 R2 #1、F1#2、P1#3、D6）">Filter by title, host, ID or address (R2 #1, F1#2, P1#3, D6)</label>
             <input type="search" id="filter-docs" autocomplete="off" aria-controls="library-docs" />
           </div>
           <div class="library-summary">
@@ -1162,7 +1193,7 @@
                 <option value="" data-zh="全部情况">Any availability</option>
                 <option value="none" data-zh="暂无文字">No text</option>
                 <option value="snippet" data-zh="只有搜索摘要">Snippets only</option>
-                <option value="supplied" data-zh="有手工摘录，无网页摘录">Supplied, no page excerpt</option>
+                <option value="supplied" data-zh="有导入摘录，无网页摘录">Supplied, no page excerpt</option>
                 <option value="excerpt" data-zh="有网页摘录">Has a page excerpt</option>
               </select>
             </div>
@@ -1205,6 +1236,11 @@
           <h2 data-zh="已导入的资料">Imported sources</h2>
           <p class="small" data-zh="这里统计整个文档库。一条检索记录可能同时包含摘录和摘要。">Source counts cover the whole library. One observation may provide both an excerpt and a snippet.</p>
           <div id="source-totals"></div>
+          <section id="pdf-overview" hidden>
+            <h2 data-zh="PDF 文件与版本">PDF files and editions</h2>
+            <p class="small" data-zh="这里只列出已导入摘录的页面。同一链接的不同输入版本分开统计。请回到搜索报告核对缺页及未读的附件。">Only pages with imported excerpts appear here. Input editions at the same URL are listed separately. Check the search report for missing pages and unopened attachments.</p>
+            <div id="pdf-editions"></div>
+          </section>
           <h2 data-zh="各轮检索">Search rounds</h2>
           <p class="small" data-zh="下方只统计已导入且有可用文字的记录。点击数量即可限定检索范围。未收录的链接见“线索复核”。访问限制和未完成的查询请查看原检索报告。">
             The counts below include imported observations with usable text. Select a count to search those records.

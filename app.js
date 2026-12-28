@@ -41,7 +41,7 @@
     for (const apply of staticLabels) apply();
     labels.snippet = t('Search snippet', '搜索摘要');
     labels.excerpt = t('Page excerpt', '网页摘录');
-    labels.supplied = t('Supplied excerpt', '手工摘录');
+    labels.supplied = t('Supplied excerpt', '导入摘录');
     changes.new_url = t('New URL', '新网址');
     changes.new_evidence = t('Additional evidence', '旧网址的新内容');
     changes.repeat = t('Repeated evidence', '重复内容');
@@ -71,6 +71,9 @@
 
   const scope = $('#source-scope');
   const channelScope = $('#channel-scope');
+  const pdfScope = $('#pdf-scope');
+  const pdfPage = $('#pdf-page');
+  let editions = [];
   const roundScope = $('#round-scope');
   const changeScope = $('#change-scope');
   const reportNames = new Map();
@@ -84,7 +87,7 @@
   };
   const index = new Map();
   const inspections = new Map();
-  const shelf = { size: 32, start: 0, selected: [], shown: [], ranges: new Map() };
+  const shelf = { size: 32, start: 0, selected: [], shown: [], ranges: new Map(), pdfs: new Set() };
   let library = core.retrievalIndex([]);
   let noticeTimer;
 
@@ -203,7 +206,115 @@
     if (roundScope.selectedIndex < 0) roundScope.value = '';
   }
 
-  function renderOverview() {
+  function pdfMethod(method) {
+    if (method === 'publisher') return t('Publisher PDF', '发布方 PDF');
+    if (method === 'local_text') return t('Supplied PDF transcript', '导入的 PDF 分页文字');
+    return t('Local PDF', '本地 PDF');
+  }
+
+  function evidenceLabel(web) {
+    return web.pdf ? pdfMethod(web.pdf.method) : labels[web.kind];
+  }
+
+  function pdfName(url) {
+    const path = new URL(url).pathname.split('/').pop();
+    try { return decodeURIComponent(path); } catch { return path; }
+  }
+
+  function sourceTitle(doc) {
+    return doc.web?.pdf && doc.web.url === doc.name ? pdfName(doc.web.url) : doc.name;
+  }
+
+  function refreshPdfFilters() {
+    const enabled = channelScope.value === 'pdf';
+    $('#pdf-controls').hidden = !enabled;
+    const id = enabled ? pdfScope.value : '';
+    const selected = editions.find((file) => file.id === id);
+    const number = id ? pdfPage.value : '';
+    const summary = $('#pdf-selected');
+    const missing = t('No excerpts left', '已无摘录');
+    pdfScope.replaceChildren(new Option(t('All PDF editions', '全部 PDF 版本'), ''));
+    if (enabled) for (const file of editions) {
+      const url = new URL(file.url);
+      const label = file.sha256.slice(0, 12) + ' · ' + pdfName(file.url) + ' · ' + url.host;
+      pdfScope.add(new Option(label, file.id));
+    }
+    // Removing the last matching excerpt must never rerun the previous
+    // question against a different version or a different physical page.
+    if (id && !selected) pdfScope.add(new Option(missing + ' · ' + id.split('@')[1].slice(0, 12), id));
+    pdfScope.value = id;
+    summary.hidden = !id;
+    if (selected || !id) summary.textContent = selected?.url || '';
+    $('#pdf-page-field').hidden = !selected && !number;
+    pdfPage.replaceChildren(new Option(t('All imported pages', '全部已导入页面'), ''));
+    if (selected) {
+      for (const p of selected.pages) pdfPage.add(new Option(t('Page ' + p, '第 ' + p + ' 页'), String(p)));
+    }
+    if (number && !selected?.pages.includes(Number(number))) {
+      const label = t('Page ' + number, '第 ' + number + ' 页');
+      pdfPage.add(new Option(label + ' · ' + missing, number));
+    }
+    pdfPage.value = number;
+  }
+
+  function searchEdition(file) {
+    scope.value = 'all';
+    roundScope.value = changeScope.value = '';
+    channelScope.value = 'pdf';
+    refreshPdfFilters();
+    pdfScope.value = file.id;
+    pdfPage.value = '';
+    refreshIndex();
+    $('[data-view="ask"]').click();
+    $('#query').focus();
+    $('#pdf-controls').scrollIntoView({ block: 'center' });
+  }
+
+  function renderPdfOverview(keepPage) {
+    $('#pdf-overview').hidden = !editions.length;
+    const list = $('#pdf-editions');
+    const initial = keepPage ? Math.max(9, list.querySelectorAll('article').length) : 9;
+    list.replaceChildren();
+    let shown = 0;
+    function more(count = 9) {
+      for (const file of editions.slice(shown, shown + count)) {
+        const card = element('article', undefined, 'round-card');
+        const title = element('h3', pdfName(file.url));
+        title.title = file.url;
+        const labels = file.methods.map(pdfMethod).join(' / ');
+        card.append(title, element('p', new URL(file.url).host + ' · ' + labels, 'small'));
+        const version = element('code', 'SHA-256 · ' + file.sha256.slice(0, 12));
+        version.title = file.sha256;
+        card.append(version);
+        const pageCount = file.pages.length;
+        const pageList = file.pages.slice(0, 10).join(', ') + (pageCount > 10 ? ' …' : '');
+        card.append(element('p', t('Pages with excerpts · ', '有摘录的页码 · ') + pageList, 'small'));
+        const search = action(t('Search these records', '在这些摘录中搜索'), () => searchEdition(file));
+        const browse = action(t('View records · ', '查看记录 · ') + file.records, () => openLibrary(file.id));
+        for (const control of [search, browse]) {
+          control.setAttribute('aria-label', control.textContent + ' · ' + title.textContent +
+            ' · ' + file.sha256.slice(0, 12));
+          card.append(control);
+        }
+        list.append(card);
+        shown++;
+      }
+      if (shown < editions.length) {
+        const add = action(t('More editions', '更多版本'), () => {
+          add.remove();
+          const before = shown;
+          more();
+          list.children[before]?.querySelector('button')?.focus();
+        }, 'secondary');
+        list.append(add);
+      }
+    }
+    more(initial);
+  }
+
+  function renderOverview(keepPage = false) {
+    editions = core.pdfCatalog(state.docs);
+    renderPdfOverview(keepPage);
     const totals = core.sourceOverview(state.docs);
     const kinds = $('#source-totals');
     kinds.replaceChildren();
@@ -253,7 +364,10 @@
 
   function currentScope() {
     const [collection = '', batch = ''] = roundScope.value.split('/');
-    return { kind: scope.value, collection, batch, change: changeScope.value, channel: channelScope.value };
+    return {
+      kind: scope.value, collection, batch, change: changeScope.value, channel: channelScope.value,
+      edition: pdfScope.value, page: Number(pdfPage.value),
+    };
   }
 
   function selectionCount(records, distinct) {
@@ -275,11 +389,13 @@
     if (!webAvailable) scope.value = 'all';
     const hide = !reportNames.size || scope.value === 'local';
     const channels = new Set(state.docs.map((doc) => core.sourceChannel(doc.web)));
-    const showChannels = scope.value !== 'local' && (channels.has('feed') || channels.has('window'));
+    if (channelScope.value === 'pdf') channels.add('pdf');
+    const showChannels = scope.value !== 'local' && (channels.has('feed') || channels.has('window') || channels.has('pdf'));
     $('#channel-field').hidden = !showChannels;
     for (const option of channelScope.options)
       option.disabled = !!option.value && !channels.has(option.value);
     if (!showChannels || !channels.has(channelScope.value)) channelScope.value = '';
+    refreshPdfFilters();
     $('#origin-count').hidden = hide && !showChannels;
     $('#origin-controls').hidden = hide;
     if (hide) roundScope.value = changeScope.value = '';
@@ -372,12 +488,15 @@
       const imported = core.mergeWorkspace(state.docs, batch, uuid);
       const nextReview = batch.review.length ? core.mergeReview(review.rows, batch.review) : null;
       const count = imported.docs.length - before;
+      const keepPDF = channelScope.value === 'pdf';
       const added = imported.docs.slice(0, count);
       const quotes = added.filter((doc) => doc.web.kind !== 'snippet').length;
       if (count) {
         state.docs = imported.docs;
-        scope.value = 'all';
-        roundScope.value = changeScope.value = channelScope.value = '';
+        if (!keepPDF) {
+          scope.value = 'all';
+          roundScope.value = changeScope.value = channelScope.value = '';
+        }
         rebuild();
       }
       if (nextReview) setReview(nextReview);
@@ -386,10 +505,12 @@
         batch.lines + ' rows · ' + count + ' added (' + quotes + ' excerpts, ' +
           (count - quotes) + ' snippets) · ' + duplicates + ' duplicates · ' +
           batch.skipped + ' rows without usable text in Link review.' +
+          (keepPDF ? ' PDF filters kept.' : '') +
           (batch.legacy ? ' Report ID missing. Round counts exclude these records.' : ''),
         '共 ' + batch.lines + ' 行，新增 ' + count + ' 份资料（' + quotes + ' 条摘录、' +
           (count - quotes) + ' 条摘要），跳过 ' + duplicates + ' 份重复资料。' +
           batch.skipped + ' 行无可用正文，可在线索复核中查看。' +
+          (keepPDF ? '已保留 PDF 筛选。' : '') +
           (batch.legacy ? '缺少报告编号，轮次统计不包含这些记录。' : ''),
       );
       if (pasted) $('#web-text').value = '';
@@ -465,6 +586,7 @@
   function recordLabel(web) {
     const item = web?.feed || web?.headline || web?.sitemap;
     if (item) return item.ref + '#' + item.entry;
+    if (web?.pdf) return web.pdf.ref + '#' + web.pdf.page;
     return web?.window?.id || '';
   }
 
@@ -493,6 +615,11 @@
   function discoveryLine(web) {
     const ref = recordLabel(web);
     const feed = web.feed;
+    if (web.pdf) {
+      const pdf = web.pdf;
+      const page = t('Physical page ' + pdf.page, '物理页码 ' + pdf.page);
+      return [ref, page, t('Hit #', '命中 #') + pdf.hit, pdf.sha256.slice(0, 12)].join(' · ');
+    }
     if (feed) {
       const warning = feed.unread === 'external'
         ? t('External content unread', '未读取外部正文')
@@ -529,7 +656,7 @@
     return '';
   }
 
-  function appendAddress(node, web) {
+  function appendAddress(node, web, open = false) {
     if (web.origin || web.unidentified) node.append(originLine(web.origin || web.unidentified));
     const text = discoveryLine(web);
     if (text) {
@@ -541,6 +668,30 @@
         appendPublisherTime(line, t('Last modified', '最后修改于'), item.lastmod);
       }
       node.append(line);
+    }
+    if (web.pdf) {
+      const pdf = web.pdf;
+      const detail = element('details', undefined, 'pdf-origin');
+      detail.open = open;
+      detail.append(element('summary', t('PDF position and input version', 'PDF 位置与输入版本')));
+      const hashLabel = pdf.method === 'local_text' ? t('Transcript SHA-256', '分页文字 SHA-256')
+        : t('File SHA-256', '文件 SHA-256');
+      detail.append(element('p', hashLabel), element('code', pdf.sha256));
+      const range = (span) => span[0] === span[1] ? String(span[0]) : span.join('–');
+      for (const term of pdf.terms) {
+        let note = term.name;
+        if (term.ordinals) {
+          note += t(' · occurrence #', ' · 页内第 ') + range(term.ordinals) + t('', ' 处');
+          if (!term.context || range(term.ordinals) !== range(term.context))
+            note += t(' · Check nearby text on the original page', ' · 部分命中靠近摘录边缘，请核对原页');
+        }
+        detail.append(element('p', note));
+      }
+      detail.append(element('p', t(
+        'Page numbers follow file order. Compare the original, especially for scans and revised files.',
+        '页码按文件顺序计算。扫描件或修订版本请对照原页。',
+      ), 'small'));
+      node.append(detail);
     }
   }
 
@@ -554,8 +705,11 @@
     return link;
   }
 
-  function locationLabel(range) {
-    return t('Source UTF-16 ', '原文 UTF-16 ') + '[' + range.start + ', ' + range.end + ')';
+  function locationLabel(range, pdf) {
+    const source = t('Source UTF-16 ', '原文 UTF-16 ') + '[' + range.start + ', ' + range.end + ')';
+    if (!pdf) return source;
+    const page = t('PDF page ' + pdf.page + ' · extracted characters ', 'PDF 第 ' + pdf.page + ' 页 · 提取文字第 ');
+    return page + (pdf.start + 1) + '–' + pdf.end + t('', ' 个字符') + ' · ' + source;
   }
 
   function searchLabels(name, web) {
@@ -567,30 +721,52 @@
       new URL(web.url).host, discoveryLine(web), web.date, web.locator,
       web.feed?.sha256, web.headline?.sha256, web.sitemap?.sha256, web.sitemap?.field,
       web.sitemap?.lastmod, web.sitemap?.newsPublished,
+      web.pdf?.sha256, web.pdf?.method, web.pdf && pdfMethod(web.pdf.method),
+      web.pdf?.terms.map((term) => term.name).join(' '),
     ].join(' ').normalize('NFKC').toLowerCase();
   }
 
-  function sourceInfo(web, references = []) {
+  function sourceExpansion(article) {
+    const pdfs = [...article.querySelectorAll('.origin-list .pdf-origin')];
+    return {
+      file: Boolean(article.querySelector('.web-info > .pdf-origin[open]')),
+      list: Boolean(article.querySelector('.origin-list[open]')),
+      records: pdfs.map((pdf) => pdf.open),
+    };
+  }
+
+  function sourceInfo(web, references = [], expanded = {}) {
     const info = element('div', undefined, 'web-info');
-    const link = sourceLink(web.url, t('Open source · ', '查看原文 · '));
+    const link = sourceLink(core.originalLink(web), web.pdf
+      ? t('Open page ' + web.pdf.page + ' · ', '打开第 ' + web.pdf.page + ' 页 · ')
+      : t('Open source · ', '查看原文 · '));
     const kind = t(web.dateKind || 'date', dateLabels.get(web.dateKind) || web.dateKind || '日期');
     const date = web.date ? kind + ' ' + web.date : '';
-    const parts = [web.provider, web.publisher, date, web.resultId, web.locator].filter(Boolean);
-    info.append(element('strong', labels[web.kind], 'source-kind'), link, parts.join(' · '));
-    appendAddress(info, web);
+    const locator = web.pdf && chinese
+      ? 'PDF 第 ' + web.pdf.page + ' 页 · 提取文字第 ' + (web.pdf.offset + 1) + '–' +
+        (web.pdf.offset + web.pdf.length) + ' 个字符'
+      : web.locator;
+    const parts = [web.provider, web.publisher, date, web.resultId, locator].filter(Boolean);
+    info.append(element('strong', evidenceLabel(web), 'source-kind'), link, parts.join(' · '));
+    appendAddress(info, web, expanded.file);
     if (references.length > 1) {
       const details = element('details', undefined, 'origin-list');
       details.append(element('summary', references.length + t(' matching records for this passage', ' 条记录包含此片段')));
       const list = element('ul');
-      details.addEventListener('toggle', () => {
-        if (!details.open || list.childElementCount) return;
-        for (const ref of references) {
+      function populate() {
+        if (list.childElementCount) return;
+        for (const [i, ref] of references.entries()) {
           const item = element('li');
-          appendAddress(item, ref.web);
+          appendAddress(item, ref.web, expanded.records?.[i]);
           if (!item.childElementCount) item.textContent = t('Source without a search round', '未注明检索轮次的来源');
           list.append(item);
         }
-      });
+      }
+      details.addEventListener('toggle', () => { if (details.open) populate(); });
+      if (expanded.list) {
+        details.open = true;
+        populate();
+      }
       details.append(list);
       info.append(details);
     }
@@ -643,6 +819,8 @@
     // selection and open passages in place when the cards haven't changed.
     if (page.length && page.length === shelf.shown.length && page.every((doc, i) => doc === shelf.shown[i])) return;
     for (const [id, viewer] of inspections) {
+      if (viewer.pdf?.open) shelf.pdfs.add(id);
+      else shelf.pdfs.delete(id);
       const range = viewer.current();
       if (range) shelf.ranges.set(id, range);
       else shelf.ranges.delete(id);
@@ -925,7 +1103,7 @@
     const row = element('div', undefined, 'doc');
     const info = element('div');
     info.append(
-      element('strong', doc.name),
+      element('strong', sourceTitle(doc)),
       element(
         'span',
         chunks.length +
@@ -936,16 +1114,19 @@
     );
     if (full) {
       if (doc.web) {
-        info.append(sourceInfo(doc.web));
-        if (doc.web.origin) {
-          const preview = doc.text.length > 300 ? doc.text.slice(0, 300) + '…' : doc.text;
+        info.append(sourceInfo(doc.web, [], { file: shelf.pdfs.has(doc.id) }));
+        if (doc.web.origin || doc.web.pdf) {
+          const preview = !doc.web.pdf && doc.text.length > 300 ? doc.text.slice(0, 300) + '…' : doc.text;
           info.append(element('p', preview, 'web-preview'));
         }
       }
-      if (chunks.length) info.append(chunkViewer(doc.id, chunks, shelf.ranges.get(doc.id)));
+      if (chunks.length) {
+        info.append(chunkViewer(doc.id, chunks, shelf.ranges.get(doc.id)));
+        if (doc.web?.pdf) inspections.get(doc.id).pdf = info.querySelector('.pdf-origin');
+      }
     } else if (doc.web) {
       const hint = doc.web.origin ? ' · ' + positionLabel(doc.web.origin) : '';
-      info.append(element('span', labels[doc.web.kind] + hint + ' · ' + new URL(doc.web.url).host));
+      info.append(element('span', evidenceLabel(doc.web) + hint + (doc.web.pdf ? ' · ' + recordLabel(doc.web) : '') + ' · ' + new URL(doc.web.url).host));
     }
     const remove = action(t('Remove', '移除'), () => {
       const list = full ? '#library-docs' : '#docs';
@@ -967,6 +1148,7 @@
     if (!keepOpen) {
       // Chunks may move after an edit or a change in retrieval settings.
       shelf.ranges.clear();
+      shelf.pdfs.clear();
       inspections.clear();
     }
     const box = $('#docs');
@@ -987,18 +1169,18 @@
     const p = element('p');
     let cursor = 0;
     const quotes = excerpts
-      .map(({ sentence, sourceRange }) => ({
-        sentence,
+      .map(({ sentence, sourceRange, pdfRange }) => ({
+        sentence, pdfRange,
         start: sourceRange && hit.sourceRange
           ? sourceRange.start - hit.sourceRange.start : text.indexOf(sentence),
       }))
       .sort((a, b) => a.start - b.start);
-    for (const { sentence, start } of quotes) {
+    for (const { sentence, start, pdfRange } of quotes) {
       if (start < cursor) continue;
       const mark = element('mark', sentence);
       if (hit.sourceRange) {
         const offset = hit.sourceRange.start + start;
-        mark.title = locationLabel({ start: offset, end: offset + sentence.length });
+        mark.title = locationLabel({ start: offset, end: offset + sentence.length }, pdfRange);
       }
       p.append(text.slice(cursor, start), mark);
       cursor = start + sentence.length;
@@ -1013,7 +1195,7 @@
     const previous = $('#previous-page');
     const next = $('#next-page');
     let offset = 0;
-    function show(start) {
+    function show(start, expanded = []) {
       offset = start;
       const hits = results.page(start, size);
       previous.disabled = start === 0;
@@ -1038,7 +1220,7 @@
         article.tabIndex = -1;
         const header = element('header');
         header.append(
-          element('strong', '[' + (rank + 1) + '] ' + hit.name + t(' · chunk ', ' · 片段 ') + chunkLabel(hit.position, hit.endPosition)),
+          element('strong', '[' + (rank + 1) + '] ' + sourceTitle(hit) + t(' · chunk ', ' · 片段 ') + chunkLabel(hit.position, hit.endPosition)),
           element('span', t('Score ', '得分 ') + hit.score.toFixed(3)),
         );
         const scores = element(
@@ -1047,7 +1229,7 @@
             Math.round(hit.lexical * 100) +
             t('% · TF-IDF cosine ', '% · TF-IDF 余弦相似度 ') +
             hit.similarity.toFixed(3) +
-            (hit.sourceRange ? ' · ' + locationLabel(hit.sourceRange) : ''),
+            (hit.sourceRange ? ' · ' + locationLabel(hit.sourceRange, hit.pdfRange) : ''),
           'small',
         );
         const context = action(
@@ -1065,7 +1247,7 @@
           context,
         );
         if (hit.web) {
-          article.append(sourceInfo(hit.web, hit.references));
+          article.append(sourceInfo(hit.web, hit.references, expanded[index]));
           const count = byResult.get(hit.web.resultId)?.count;
           if (count > 1) {
             article.append(action(
@@ -1110,11 +1292,10 @@
       relabel() {
         const current = box.querySelector('mark[aria-current]');
         const article = current?.closest('article').id;
-        const expanded = $$('#hits details[open]').map((el) => el.closest('article').id);
+        const expanded = $$('#hits article').map(sourceExpansion);
         const scrollTop = box.scrollTop;
-        show(offset);
+        show(offset, expanded);
         if (article) highlight($('#' + article), current.textContent);
-        for (const id of expanded) $('#' + id + ' details').open = true;
         box.scrollTop = scrollTop;
       },
     };
@@ -1164,21 +1345,37 @@
         ? t('No passage matched closely enough to quote. Review the ranked evidence below.', '没有匹配程度足够高的句子，请查看相关证据。')
         : t('No evidence matched this question yet.', '当前范围内还没有匹配该问题的证据。');
     }
-    for (const { sentence, rank, sourceRange } of excerpts) {
+    for (const { sentence, rank, sourceRange, pdfRange, context = [] } of excerpts) {
       const source = hits[rank];
       const p = element('p');
       if (source.web) {
-        const address = [source.web.origin && positionLabel(source.web.origin), recordLabel(source.web)]
+        const address = [source.web.origin && positionLabel(source.web.origin), recordLabel(source.web),
+          source.web.pdf?.sha256.slice(0, 12)]
           .filter(Boolean).join(' · ');
         const origin = address ? ' · ' + address : '';
-        p.append(element('span', labels[source.web.kind] + origin + ' · ', 'source-kind'));
+        p.append(element('span', evidenceLabel(source.web) + origin + ' · ', 'source-kind'));
+      }
+      function showContext(side) {
+        const line = context.find((part) => part.side === side);
+        if (!line) return;
+        const label = side === 'before' ? t('Previous text', '上文') : t('Following text', '下文');
+        const edge = line.extendsChunk ? t(' (across chunks)', '（跨片段）') : '';
+        const note = element('span', label + edge + ' · ' + line.text, 'pdf-context');
+        note.title = locationLabel(line.sourceRange, line.pdfRange);
+        p.append(note);
       }
       p.append(sentence + ' ');
-      const label = '[' + (rank + 1) + '] ' + source.name + '#' + chunkLabel(source.position, source.endPosition);
+      const where = source.web?.pdf
+        ? t(' · p. ' + source.web.pdf.page + ' · chunk ', ' · 第 ' + source.web.pdf.page + ' 页 · 片段 ')
+        : '#';
+      const label = '[' + (rank + 1) + '] ' + sourceTitle(source) + where +
+        chunkLabel(source.position, source.endPosition);
       const citation = action(label, () => focus(rank, sentence), 'citation');
-      if (sourceRange) citation.title = locationLabel(sourceRange);
+      if (sourceRange) citation.title = locationLabel(sourceRange, pdfRange);
       citation.setAttribute('aria-label', label + ' · ' + sentence.slice(0, 80));
       p.append(citation);
+      showContext('before');
+      showContext('after');
       body.append(p);
     }
   }
@@ -1291,7 +1488,11 @@
     ),
   );
   $('#export-workspace').addEventListener('click', exportWorkspace);
-  for (const selector of [scope, roundScope, changeScope, channelScope])
+  pdfScope.addEventListener('change', () => {
+    pdfPage.value = '';
+    refreshIndex();
+  });
+  for (const selector of [scope, roundScope, changeScope, channelScope, pdfPage])
     selector.addEventListener('change', refreshIndex);
   $('#filter-docs').addEventListener('input', () => filterDocs());
   $('#browse-library').addEventListener('click', () => openLibrary());
@@ -1390,7 +1591,8 @@
     labelCache = new WeakMap();
     refreshOrigins();
     renderReview(review.start, true);
-    renderOverview();
+    renderOverview(true);
+    refreshPdfFilters();
     renderDocs(true);
     relabelResults?.();
     if (state.hasEvaluated) runEval();

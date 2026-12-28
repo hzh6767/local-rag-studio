@@ -401,6 +401,87 @@ function exercise(width) {
   check($('#library-count').textContent.startsWith('95 of') && $('#library-page').value === '64',
     'Preserve a later page when removing a record');
   fit();
+  click('[data-view="ask"]');
+  const pdfRow = (page, edition, sentence, id, ref) => {
+    const key = 'a'.repeat(20);
+    const url = 'https://example.org/wind-log.pdf';
+    return {
+      title: url, id, url, result_id: 'We012345678912345', publisher: 'example.org',
+      category: 'document', source: 'pdf', kind: 'pdf_excerpt', task: 'pdf/' + key, page,
+      quote: sentence, snippet: sentence, locator: 'PDF page ' + page + ' · extracted characters 1–' +
+        Array.from(sentence).length,
+      pdf: { key, ref, offset: 0, method: 'local_text', sha256: edition.repeat(64), terms: ['HF-27'],
+        ordinals: { 'HF-27': [1, 1] }, context_ordinals: { 'HF-27': [1, 1] } },
+    };
+  };
+  const earlier = pdfRow(1, 'a', 'HF-27 initial report 6.5 m/s.', 6, 'P1');
+  const revision = pdfRow(3, 'a', 'HF-27 correction. The final reading is 7.2 m/s.', 7, 'P2');
+  const revisedFile = pdfRow(3, 'b', 'HF-27 correction 8.1 m/s.', 8, 'P3');
+  paste([earlier, revision, revisedFile]);
+  click('[data-view="overview"]');
+  check(document.querySelectorAll('#pdf-editions article').length === 2, 'PDF input editions');
+  check($('#pdf-editions article').textContent.includes('1, 3'), 'Observed PDF pages');
+  fit();
+  click('#pdf-editions button');
+  check($('#channel-scope').value === 'pdf' && $('#pdf-scope').value.endsWith('a'.repeat(64)),
+    'Search selected edition');
+  check($('#pdf-page').options.length === 3 && !$('#pdf-page-field').hidden, 'Retain page gaps');
+  select('#pdf-page', '3');
+  ask('correction');
+  check($('#answer').textContent.includes('7.2') && !$('#answer').textContent.includes('8.1'),
+    'Keep search inside the selected edition');
+  check($('#answer').textContent.includes('P2#3'), 'PDF reference in answer');
+  check($('#answer .pdf-context').textContent.includes('7.2 m/s'), 'PDF context preserves the next value');
+  check(!$('#hits mark').textContent.includes('7.2 m/s'), 'Context is distinct from a direct match');
+  check($('#answer .citation').textContent.includes('p. 3 · chunk 1'), 'Page and chunk are separate');
+  check($('#hits .source-link').href === revision.url + '#page=3', 'Link to physical page');
+  check($('#hits .source-link').referrerPolicy === 'no-referrer', 'PDF source link privacy');
+  check($('#hits .pdf-origin code').textContent === revision.pdf.sha256, 'Complete input digest');
+  click('#hits .pdf-origin summary');
+  check($('#hits .pdf-origin').textContent.includes('occurrence #1'), 'Page occurrence');
+  fit();
+  click('#language');
+  check($('#pdf-page').value === '3' && $('#pdf-page').selectedOptions[0].textContent.includes('第 3 页'),
+    'Translate page control without resetting it');
+  check($('#answer').textContent.includes('分页文字'), 'Identify transcript');
+  check($('#hits .pdf-origin').open, 'Keep the PDF position open after translation');
+  check($('#answer .pdf-context').textContent.includes('下文'), 'Translated adjacent sentence label');
+  click('#language');
+  select('#pdf-scope', $('#pdf-scope').options[2].value);
+  check($('#pdf-page').value === '' && $('#answer').textContent.includes('8.1'), 'Changed PDF edition');
+  select('#channel-scope', '');
+  check($('#pdf-controls').hidden && !$('#pdf-scope').value && !$('#pdf-page').value,
+    'Remove hidden edition and page filters');
+  click('[data-view="library"]');
+  set('#filter-docs', 'P2#3');
+  check($('#library-count').textContent.startsWith('1 of'), 'Exact page address');
+  check($('#library-docs .web-preview').textContent.includes('7.2'), 'Linked PDF text');
+  click('[data-view="ask"]');
+  select('#channel-scope', 'pdf');
+  const chosen = $('#pdf-scope').options[1].value;
+  select('#pdf-scope', chosen);
+  select('#pdf-page', '3');
+  click('[data-view="library"]');
+  click('#library-docs .icon');
+  check($('#pdf-page').value === '3' && $('#chunk-count').textContent === '0',
+    'Removing the last record on page 3 does not widen search to other pages');
+  check($('#export-matches').disabled && !$('#answer').textContent.includes('8.1'),
+    'No automatic answer from another edition');
+  set('#filter-docs', 'P1#1');
+  click('#library-docs .icon');
+  click('[data-view="ask"]');
+  check($('#pdf-scope').value === chosen && $('#pdf-scope').selectedOptions[0].textContent.includes('No excerpts left'),
+    'Empty PDF edition is still explicit');
+  click('#language');
+  check($('#pdf-page').selectedOptions[0].textContent.includes('已无摘录'), 'Empty page translated');
+  click('#language');
+  paste([pdfRow(3, 'c', 'HF-27 correction 9.9 m/s.', 9, 'P4')]);
+  check($('#pdf-scope').value === chosen && $('#chunk-count').textContent === '0',
+    'Importing a different input keeps the selected edition');
+  paste([revision]);
+  check($('#pdf-scope').value === chosen && $('#answer').textContent.includes('7.2'),
+    'Reimported page resumes the same search');
+  fit();
   return count;
 }
 
