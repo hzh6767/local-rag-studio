@@ -331,6 +331,32 @@ function checkSource(text) {
     throw new Error('Split this document into files of at most 500,000 characters.');
 }
 
+function normalizeOrigin(origin) {
+  if (
+    !origin ||
+    typeof origin.collection !== 'string' ||
+    !/^[0-9a-f]{64}$/u.test(origin.collection) ||
+    typeof origin.batch !== 'string' ||
+    !/^R[1-9][0-9]{0,12}$/u.test(origin.batch) ||
+    !Number.isSafeInteger(origin.hit) || origin.hit < 1 ||
+    !Number.isSafeInteger(origin.originalHit) || origin.originalHit < 1 ||
+    !['new_url', 'new_evidence', 'repeat'].includes(origin.change)
+  ) throw new Error('Invalid observation address');
+  const { collection, batch, hit, originalHit, change } = origin;
+  const clean = { collection, batch, hit, originalHit, change };
+  if (origin.fetchedAt !== undefined && origin.fetchedAt !== '') {
+    if (typeof origin.fetchedAt !== 'string' || origin.fetchedAt.length > 64)
+      throw new Error('Invalid retrieval time');
+    clean.fetchedAt = origin.fetchedAt;
+  }
+  if (origin.timeMatch !== undefined) {
+    if (!['any', 'inside', 'outside', 'uncertain', 'unknown', 'conflict'].includes(origin.timeMatch))
+      throw new Error('Invalid original date classification');
+    clean.timeMatch = origin.timeMatch;
+  }
+  return clean;
+}
+
 // Only keep metadata needed to find and classify the source. Validate it
 // both on first import and when reopening a workspace from disk.
 function normalizeWeb(web) {
@@ -348,13 +374,42 @@ function normalizeWeb(web) {
   if (typeof web.resultId !== 'string' || !/^W[0-9a-f]{16}$/u.test(web.resultId))
     throw new Error('Invalid result ID');
   const clean = { url: web.url, kind: web.kind, resultId: web.resultId };
-  for (const key of ['provider', 'locator', 'date', 'dateKind']) {
+  for (const key of ['provider', 'locator', 'date', 'dateKind', 'publisher']) {
     if (web[key] == null || web[key] === '') continue;
     if (typeof web[key] !== 'string' || web[key].length > 2000)
       throw new Error('Invalid source metadata');
     clean[key] = web[key];
   }
+  if (web.origin !== undefined) clean.origin = normalizeOrigin(web.origin);
   return clean;
+}
+
+// Apply every filter to one observation before grouping identical passages.
+// Keep the other matching references without boosting their retrieval weight.
+function selectEvidence(docs, { kind = 'all', collection, batch, change } = {}) {
+  const selected = [];
+  const grouped = new Map();
+  for (const doc of docs) {
+    const origin = doc.web?.origin;
+    if (kind !== 'all' && (doc.web?.kind || 'local') !== kind) continue;
+    if (collection && origin?.collection !== collection) continue;
+    if (batch && origin?.batch !== batch) continue;
+    if (change && origin?.change !== change) continue;
+    if (!doc.web) {
+      selected.push({ doc, references: [doc] });
+      continue;
+    }
+    const { origin: ignored, ...source } = doc.web;
+    const key = JSON.stringify([doc.name, doc.text, source]);
+    const previous = grouped.get(key);
+    if (previous) previous.references.push(doc);
+    else {
+      const group = { doc, references: [doc] };
+      grouped.set(key, group);
+      selected.push(group);
+    }
+  }
+  return selected;
 }
 
 function contentKey(doc) {
@@ -455,6 +510,7 @@ const api = {
   excerpts,
   normalizeSettings,
   normalizeWeb,
+  selectEvidence,
   checkSource,
   mergeWorkspace,
   mergeChanges,

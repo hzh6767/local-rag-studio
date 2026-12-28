@@ -138,3 +138,138 @@ test('extra fields in workspace metadata never become links, text or settings', 
   assert.deepEqual(loaded, [doc]);
   assert.throws(() => core.normalizeWeb({ ...doc.web, kind: 'unknown' }));
 });
+
+const collection = '1c'.repeat(32);
+const other = '1c'.repeat(31) + '22';
+function collected(batch, change, overrides = {}) {
+  return {
+    ...item,
+    id: batch === 'R1' ? 1 : 2,
+    collection_id: collection,
+    batch,
+    original_hit: 1,
+    contribution: change,
+    original_time_match: 'unknown',
+    fetched_at: '2026-04-14T09:07:02+00:00',
+    publisher: 'Observatory',
+    ...overrides,
+  };
+}
+
+test('trace a combined record to both the original and combined observation numbers', () => {
+  const row = collected('R2', 'new_evidence', {
+    original_hit: 17, id: 704, query: 'metadata only', rank: 70,
+  });
+  const [doc] = pack(row).docs;
+  assert.deepEqual(doc.web.origin, {
+    collection, batch: 'R2', hit: 704, originalHit: 17, change: 'new_evidence',
+    fetchedAt: row.fetched_at, timeMatch: 'unknown',
+  });
+  assert.equal(doc.web.publisher, 'Observatory');
+  assert.equal(doc.text, item.snippet);
+  assert.equal(JSON.stringify(doc).includes('metadata only'), false);
+  assert.equal(doc.web.rank, undefined);
+  assert.deepEqual(combine([], { version: 1, docs: [doc] }), [doc]);
+});
+
+test('preserve repeated observations without indexing identical evidence twice', () => {
+  const a = collected('R1', 'new_url');
+  const b = collected('R2', 'repeat');
+  const c = collected('R2', 'new_evidence', { id: 3, original_hit: 2, snippet: 'Revised wording.' });
+  const batch = pack(a, b, c);
+  const docs = combine([], batch);
+  assert.equal(docs.length, 3);
+  assert.deepEqual(combine(docs, batch), docs);
+  const before = JSON.stringify(docs);
+  const groups = core.selectEvidence(docs);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups[0].references.map((doc) => doc.web.origin.batch), ['R1', 'R2']);
+  assert.equal(groups[1].doc.text, 'Revised wording.');
+  assert.equal(JSON.stringify(docs), before);
+  const onlyB = core.selectEvidence(docs, { collection, batch: 'R2', change: 'repeat' });
+  assert.equal(onlyB.length, 1);
+  assert.equal(onlyB[0].doc.web.origin.hit, 2);
+  assert.equal(onlyB[0].references.length, 1);
+  assert.deepEqual(core.selectEvidence(docs, { batch: 'R1', change: 'repeat' }), []);
+});
+
+test('two reports with the same short label and row numbers remain distinct', () => {
+  const a = collected('R1', 'new_url');
+  const b = collected('R1', 'new_url', { collection_id: other });
+  const docs = combine([], pack(a, b));
+  assert.equal(docs.length, 2);
+  assert.equal(core.selectEvidence(docs)[0].references.length, 2);
+  const chosen = core.selectEvidence(docs, { collection: other, batch: 'R1' });
+  assert.equal(chosen[0].references.length, 1);
+  assert.equal(chosen[0].doc.web.origin.collection, other);
+  assert.deepEqual(combine([], JSON.parse(JSON.stringify({ version: 1, docs }))), docs);
+});
+
+test('filter source type and origin together before choosing a representative', () => {
+  const a = collected('R1', 'new_url', {
+    kind: 'page_excerpt', quote: 'Quoted words', locator: 'page 5',
+  });
+  const b = collected('R2', 'new_evidence', { snippet: 'Different text' });
+  const local = { id: 'a', name: 'Local', text: 'Quoted words' };
+  const docs = combine([local], pack(a, b, item));
+  assert.equal(core.selectEvidence(docs, { kind: 'local' })[0].doc, local);
+  assert.equal(core.selectEvidence(docs, { kind: 'excerpt', batch: 'R2' }).length, 0);
+  const earlier = core.selectEvidence(docs, { kind: 'excerpt', batch: 'R1' });
+  assert.equal(earlier[0].doc.web.locator, 'page 5');
+  assert.equal(earlier[0].doc.web.origin.originalHit, 1);
+  assert.equal(core.selectEvidence(docs, { kind: 'snippet', change: 'new_evidence' }).length, 1);
+  assert.equal(core.selectEvidence(docs, { collection }).length, 3);
+  assert.equal(core.selectEvidence(docs, { change: 'repeat' }).length, 0);
+});
+
+test('a summary row cannot invent the origin of a single observation', () => {
+  const { result_id, source, ...aggregate } = item;
+  const [doc] = pack({
+    ...aggregate, id: result_id, collection_id: collection, sources: [source],
+    batches: ['R1', 'R2'], updated_in: ['R2'],
+  }).docs;
+  assert.equal(doc.web.origin, undefined);
+  assert.equal(core.selectEvidence([doc], { collection, batch: 'R1' }).length, 0);
+});
+
+test('reject partial or invalid observation addresses on import and restore', () => {
+  const a = collected('R1', 'new_url');
+  const [doc] = pack(a).docs;
+  for (const [key, property, value] of [
+    ['collection_id', 'collection', 'R1'],
+    ['collection_id', 'collection', undefined],
+    ['batch', 'batch', 'R00'],
+    ['batch', 'batch', 1],
+    ['original_hit', 'originalHit', -1],
+    ['original_hit', 'originalHit', 1.25],
+    ['id', 'hit', Number.MAX_SAFE_INTEGER + 1],
+    ['contribution', 'change', 'verified'],
+    ['original_time_match', 'timeMatch', 'future'],
+    ['fetched_at', 'fetchedAt', {}],
+  ]) {
+    assert.throws(() => pack(item, { ...a, [key]: value }), /line 2/);
+    const origin = { ...doc.web.origin, [property]: value };
+    assert.throws(() => core.normalizeWeb({ ...doc.web, origin }));
+  }
+  const checked = core.normalizeWeb({ ...doc.web, origin: { ...doc.web.origin, query: 'ignore' } });
+  assert.deepEqual(checked, doc.web);
+});
+
+test('a shared title or result ID alone never collapses distinct evidence', () => {
+  const a = collected('R1', 'new_url');
+  const changes = [
+    { date_kind: 'published' },
+    { published: '2025-06-06' },
+    { url: 'https://example.org/second' },
+    { publisher: 'Another publisher' },
+    { source: 'another-index' },
+    { snippet: 'Corrected.' },
+    { title: 'A new title' },
+  ];
+  const rows = changes.map((overrides, i) =>
+    collected('R2', 'new_evidence', { ...overrides, original_hit: i + 1, id: i + 2 }),
+  );
+  const docs = combine([], pack(a, ...rows));
+  assert.equal(core.selectEvidence(docs).length, changes.length + 1);
+  assert.equal(core.selectEvidence([{id:'x', name:'x', text:'abc'}, {id:'y', name:'x', text:'abc'}]).length, 2);
+});

@@ -31,6 +31,21 @@ function parseWebSources(input, core) {
         date: row.published,
         dateKind: row.date_kind,
       };
+      // A result summary may list several batches. Only a hit has one
+      // original position we can safely attach to a specific passage.
+      if (!aggregate && ['collection_id', 'batch', 'original_hit', 'contribution']
+        .some((key) => Object.hasOwn(row, key))) {
+        source.publisher = row.publisher;
+        source.origin = {
+          collection: row.collection_id,
+          batch: row.batch,
+          hit: row.id,
+          originalHit: row.original_hit,
+          change: row.contribution,
+          fetchedAt: row.fetched_at,
+          timeMatch: row.original_time_match,
+        };
+      }
       const snippet = (row.snippet ?? '').trim();
       const quote = aggregate ? '' : (row.quote ?? '').trim();
       function add(text, kind) {
