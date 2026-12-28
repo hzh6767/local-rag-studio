@@ -281,6 +281,70 @@ function exercise(width) {
   check($('#view-library').classList.contains('active') &&
     $('#library-count').textContent.startsWith('3 of'), 'Inspect the indexed evidence for a link');
   fit();
+  // The exported page state and the text actually present here may differ.
+  click('[data-view="ask"]');
+  const sitemap = { id: 'M1', ref: 'M1', entry: 1, field: 'news_title', sha256: collection,
+    read_status: 'pending', change: 'known', lastmod: '2026-03-04 10:05:01',
+    news_published: '2025-01-02T06:15:00+08:00' };
+  const mapped = {
+    ...fresh, title: 'Foxglove', via: 'https://example.org/map.xml', source: 'publisher/sitemap',
+    kind: 'outbound_link', snippet: '', sitemap,
+  };
+  const another = {
+    ...mapped, title: 'M1#1 lookalike', result_id: 'W3333444455556666', url: 'https://example.org/new',
+    sitemap: { ...sitemap, entry: 10, field: 'path', news_published: undefined, read_status: 'read' },
+  };
+  paste([mapped, another]);
+  ask('foxglove');
+  check($('#match-count').textContent.startsWith('0 '), 'Sitemap matches are not answers');
+  click('#show-review');
+  select('#review-kind', 'sitemap');
+  check(!$('#read-field').hidden, 'Show report status on map links');
+  check(document.querySelectorAll('#review-list article').length === 2, 'Restrict to the map');
+  set('#review-search', 'Ｍ１ #1');
+  const mapLine = $('#review-list .discovery');
+  check(document.querySelectorAll('#review-list article').length === 1, 'M1#1 excludes M1#10');
+  check(mapLine.textContent.includes('Sitemap M1#1 · News title') && mapLine.title.endsWith(collection),
+    'Show the matched field and snapshot digest');
+  check(mapLine.textContent.includes('News published ' + sitemap.news_published) &&
+    mapLine.textContent.includes('Last modified ' + sitemap.lastmod + ' (time zone unspecified)'),
+    'Publisher clocks are independent');
+  check($('#review-list a[href$="map.xml"]').referrerPolicy === 'no-referrer', 'Original map link');
+  set('#review-search', 'News title');
+  check(!$('#review-download').disabled, 'Find the localized match field');
+  click('#language');
+  check($('#review-download').disabled, 'Drop old language from the local search labels');
+  set('#review-search', '新闻标题');
+  check($('#review-list .discovery').textContent.includes('时区未注明'), 'Local time warning');
+  check($('#review-list .availability').textContent.includes('搜索摘要'), 'Local snippet');
+  fit();
+  click('#language');
+  set('#review-search', '');
+  select('#review-evidence', 'snippet');
+  check($('#review-list h3').textContent === 'Foxglove', 'Match an indexed result across channels');
+  select('#review-reading', 'read');
+  check($('#review-download').disabled, 'Both filters must hold on a single row');
+  select('#review-evidence', 'none');
+  check(!$('#review-list .discovery').textContent.includes('published'), 'Modified is not published');
+  check($('#review-list .availability').textContent.includes('No text') &&
+    !document.querySelector('#review-list .compare'), 'Reported read without corresponding local text');
+  fit();
+  click('[data-view="ask"]');
+  const text = {
+    ...fresh, result_id: another.result_id, url: another.url, snippet: '',
+    source: 'manual', kind: 'manual', quote: 'The observatory opened at noon.',
+  };
+  paste([text]);
+  click('#show-review');
+  select('#review-evidence', 'supplied');
+  check($('#review-list .availability').textContent.includes('Supplied excerpt'), 'Supplied text becomes available');
+  paste([{ ...text, kind: 'page_excerpt', quote: 'The next session starts at 4 pm.' }]);
+  check($('#review-download').disabled, 'A page excerpt takes priority over supplied text');
+  select('#review-evidence', 'excerpt');
+  check($('#review-list .availability').textContent.includes('Page excerpt'), 'Local page excerpt');
+  click('#review-list .compare');
+  check($('#library-count').textContent.startsWith('2 of'), 'Inspect both kinds of text');
+  fit();
   return count;
 }
 

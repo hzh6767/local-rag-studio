@@ -75,6 +75,7 @@
   const changeScope = $('#change-scope');
   const reportNames = new Map();
   const byResult = new Map();
+  const textKinds = ['none', 'snippet', 'supplied', 'excerpt'];
   const state = {
     docs: [],
     settings: core.normalizeSettings(),
@@ -171,7 +172,12 @@
     for (const doc of state.docs) {
       const web = doc.web;
       if (!web) continue;
-      byResult.set(web.resultId, (byResult.get(web.resultId) || 0) + 1);
+      // Report status describes an earlier search. Recompute availability
+      // from this workspace, including after a removal or a tab merge.
+      const entry = byResult.get(web.resultId) || { count: 0, kind: 'none' };
+      entry.count++;
+      if (textKinds.indexOf(web.kind) > textKinds.indexOf(entry.kind)) entry.kind = web.kind;
+      byResult.set(web.resultId, entry);
       const origin = web.origin;
       if (!origin) continue;
       if (!reports.has(origin.collection)) reports.set(origin.collection, new Set());
@@ -456,9 +462,31 @@
   ]);
 
   function recordLabel(web) {
-    const item = web?.feed || web?.headline;
+    const item = web?.feed || web?.headline || web?.sitemap;
     if (item) return item.ref + '#' + item.entry;
     return web?.window?.id || '';
+  }
+
+  const mapFields = {
+    news_title: ['News title', '新闻标题'],
+    news_keywords: ['News keywords', '新闻关键词'],
+    image_title: ['Image title', '图片标题'],
+    image_caption: ['Image caption', '图片说明'],
+    video_title: ['Video title', '视频标题'],
+    path: ['URL path', '网址路径'],
+    slug: ['URL words', '网址中的词'],
+    slug_code: ['URL code', '网址中的编号'],
+  };
+
+  function appendPublisherTime(parent, label, stamp) {
+    if (!stamp) return;
+    const line = element('div', label + ' ', 'publisher-time');
+    const time = element('time', stamp);
+    time.dateTime = stamp.replace(' ', 'T');
+    line.append(time);
+    if (stamp.length > 10 && !/(?:Z|[+-]\d\d:\d\d)$/u.test(stamp))
+      line.append(t(' (time zone unspecified)', '（时区未注明）'));
+    parent.append(line);
   }
 
   function discoveryLine(web) {
@@ -475,11 +503,12 @@
         changes[feed.change], feed.partial ? t('Partial text', '部分文字') : '', warning,
       ].filter(Boolean).join(' · ');
     }
-    if (web.headline) {
-      const item = web.headline;
-      const status = $('#review-reading option[value="' + item.status + '"]').textContent;
+    if (web.headline || web.sitemap) {
+      const item = web.headline || web.sitemap;
+      const status = reviewStates.get(item.status).textContent;
       return [
-        t('Publisher list ', '发布方列表 ') + ref, item.field, status,
+        (web.sitemap ? t('Sitemap ', '站点地图 ') : t('Publisher list ', '发布方列表 ')) + ref,
+        web.sitemap ? t(...mapFields[item.field]) : item.field, status,
         item.change === 'known' ? t('Known URL', '已有网址') : t('Additional URL', '新增网址'),
       ].join(' · ');
     }
@@ -504,8 +533,12 @@
     const text = discoveryLine(web);
     if (text) {
       const line = element('div', text, 'origin-line discovery');
-      const item = web.feed || web.headline;
+      const item = web.feed || web.headline || web.sitemap;
       if (item) line.title = 'SHA-256 · ' + item.sha256;
+      if (web.sitemap) {
+        appendPublisherTime(line, t('News published', '新闻发布于'), item.newsPublished);
+        appendPublisherTime(line, t('Last modified', '最后修改于'), item.lastmod);
+      }
       node.append(line);
     }
   }
@@ -531,7 +564,8 @@
       name, web.resultId, web.provider, web.publisher, web.origin?.collection,
       origin && positionLabel(origin), origin && changes[origin.change],
       new URL(web.url).host, discoveryLine(web), web.date, web.locator,
-      web.feed?.sha256, web.headline?.sha256,
+      web.feed?.sha256, web.headline?.sha256, web.sitemap?.sha256, web.sitemap?.field,
+      web.sitemap?.lastmod, web.sitemap?.newsPublished,
     ].join(' ').normalize('NFKC').toLowerCase();
   }
 
@@ -593,7 +627,20 @@
   // This list lives only in this tab and in explicit review downloads. It
   // never becomes a document or enters the workspace autosave channel.
   const review = { rows: [], selected: [], start: 0, pageSize: 16, status: () => '' };
-  const reviewFilters = ['#review-search', '#review-kind', '#review-reading', '#review-progress'];
+  const reviewStates = new Map($$('#review-reading option').map((option) => [option.value, option]));
+  // A merged row is replaced, never edited except for its checkbox. Generate
+  // search labels lazily and let old labels go when the list changes.
+  let reviewTerms = new WeakMap();
+  function reviewLabel(row) {
+    let text = reviewTerms.get(row);
+    if (text === undefined) {
+      text = searchLabels(row.name, row.source);
+      reviewTerms.set(row, text);
+    }
+    return text;
+  }
+
+  const reviewFilters = ['#review-search', '#review-kind', '#review-reading', '#review-evidence', '#review-progress'];
 
   function reviewMessage(en, zh) {
     review.status = () => t(en, zh);
@@ -602,6 +649,7 @@
 
   function reviewChannel(row) {
     const { source } = row;
+    if (source.sitemap) return 'sitemap';
     if (source.headline) return 'headline';
     if (source.feed || source.window) return core.sourceChannel(source);
     return row.reason;
@@ -642,12 +690,16 @@
       element('h3', name),
       sourceLink(source.url, t('Open link · ', '打开链接 · ')),
     );
-    const sourceData = [source.provider, source.publisher, source.date, source.resultId];
+    const sourceData = [source.provider, source.publisher, !source.sitemap && source.date, source.resultId];
     body.append(element('div', sourceData.filter(Boolean).join(' · '), 'small'));
     appendAddress(body, source);
-    const from = source.feed?.url || source.headline?.url;
-    if (from) body.append(sourceLink(from, t('Open original list · ', '打开原始列表 · ')));
-    if (byResult.has(source.resultId)) {
+    const from = source.feed?.url || source.headline?.url || source.sitemap?.url;
+    if (from) body.append(sourceLink(from, source.sitemap
+      ? t('Open sitemap · ', '打开站点地图 · ') : t('Open original list · ', '打开原始列表 · ')));
+    const local = byResult.get(source.resultId);
+    const available = local ? labels[local.kind] : t('No text', '暂无文字');
+    body.append(element('div', t('In this library · ', '本地文档库 · ') + available, 'small availability'));
+    if (local) {
       body.append(action(t('Compare indexed text', '对照已收录的文字'),
         () => compareInLibrary(source.resultId), 'compare'));
     }
@@ -678,16 +730,20 @@
     const address = core.exactAddress(term);
     const kind = $('#review-kind').value;
     const progress = $('#review-progress').value;
-    const hasStatus = (!kind || kind === 'headline') && review.rows.some((row) => row.source.headline);
+    const evidence = $('#review-evidence').value;
+    const hasStatus = review.rows.some(({ source }) =>
+      ((!kind || kind === 'headline') && source.headline) ||
+      ((!kind || kind === 'sitemap') && source.sitemap));
     $('#read-field').hidden = !hasStatus;
     if (!hasStatus) $('#review-reading').value = '';
     const reading = $('#review-reading').value;
     review.selected = review.rows.filter((row) => {
       if (kind && reviewChannel(row) !== kind) return false;
-      if (reading && row.source.headline?.status !== reading) return false;
+      if (reading && (row.source.headline || row.source.sitemap)?.status !== reading) return false;
       if (progress && row.checked !== (progress === 'checked')) return false;
+      if (evidence && (byResult.get(row.source.resultId)?.kind || 'none') !== evidence) return false;
       if (address) return core.referenceKeys(row.source).includes(address);
-      return !term || searchLabels(row.name, row.source).includes(term);
+      return !term || reviewLabel(row).includes(term);
     });
     const size = review.pageSize;
     const last = Math.max(0, Math.ceil(review.selected.length / size) - 1) * size;
@@ -967,7 +1023,7 @@
         );
         if (hit.web) {
           article.append(sourceInfo(hit.web, hit.references));
-          const count = byResult.get(hit.web.resultId);
+          const count = byResult.get(hit.web.resultId)?.count;
           if (count > 1) {
             article.append(action(
               t(
@@ -1271,6 +1327,7 @@
     }
     $('#toast').classList.remove('show');
     languageLabels();
+    reviewTerms = new WeakMap();
     refreshOrigins();
     renderReview(review.start, true);
     renderOverview();

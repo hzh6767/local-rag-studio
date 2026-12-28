@@ -602,6 +602,16 @@
         margin-top: 4px;
         font-size: 0.79rem;
       }
+      .publisher-time {
+        margin-top: 3px;
+        color: #adbfde;
+      }
+      .publisher-time time {
+        display: inline-block;
+        max-width: 100%;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink);
+      }
       .origin-list {
         margin-top: 8px;
       }
@@ -1052,7 +1062,7 @@
       <section class="view" id="view-review">
         <div class="panel">
           <div class="review-actions review-top">
-            <h2 tabindex="-1" id="review-heading" data-zh="复核未收录的线索">Review unindexed links</h2>
+            <h2 tabindex="-1" id="review-heading" data-zh="复核检索线索">Review search leads</h2>
             <button class="primary" id="review-download" type="button" data-zh="导出全部筛选结果">Save all filtered rows</button>
           </div>
           <p class="small" data-zh="清单仅存于当前标签页。关闭前请单独导出，文件含网址和勾选状态。">
@@ -1075,14 +1085,15 @@
           <div id="review-filters">
             <div class="field">
               <label for="review-search" data-zh="标题、主机名或来源位置">Title, host or source address</label>
-              <input type="search" id="review-search" placeholder="H1#4, R3/F1#2, D6…" aria-controls="review-list" />
+              <input type="search" id="review-search" placeholder="M1#3, H1#4, R3/F1#2…" aria-controls="review-list" />
             </div>
-            <button class="secondary" id="review-options" type="button" aria-expanded="false" aria-controls="review-kind review-reading review-progress"></button>
+            <button class="secondary" id="review-options" type="button" aria-expanded="false" aria-controls="review-kind review-reading review-evidence review-progress"></button>
             <div class="field">
               <label for="review-kind" data-zh="线索类型">Discovery channel</label>
               <select id="review-kind">
                 <option value="" data-zh="全部线索">All channels</option>
                 <option value="headline" data-zh="发布方列表">Publisher lists</option>
+                <option value="sitemap" data-zh="站点地图">Sitemaps</option>
                 <option value="feed" data-zh="订阅源">Feeds</option>
                 <option value="window" data-zh="分时段搜索">Date windows</option>
                 <option value="directory" data-zh="目录条目">Directory entries</option>
@@ -1101,6 +1112,16 @@
                 <option value="no_matching_text" data-zh="正文未匹配">No matching text</option>
                 <option value="other_terms" data-zh="查过其他词">Other terms checked</option>
                 <option value="error" data-zh="读取失败">Read error</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="review-evidence" data-zh="本库中同编号的资料">Local text for this result ID</label>
+              <select id="review-evidence">
+                <option value="" data-zh="全部情况">Any availability</option>
+                <option value="none" data-zh="暂无文字">No text</option>
+                <option value="snippet" data-zh="只有搜索摘要">Snippets only</option>
+                <option value="supplied" data-zh="有手工摘录，无网页摘录">Supplied, no page excerpt</option>
+                <option value="excerpt" data-zh="有网页摘录">Has a page excerpt</option>
               </select>
             </div>
             <div class="field">
