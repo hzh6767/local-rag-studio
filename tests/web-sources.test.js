@@ -375,3 +375,163 @@ test('the included two-round example is searchable offline and lists every obser
   assert.equal(copies.length, 3);
   assert.ok(copies.some((item) => item.text.includes('6.5 m/s')));
 });
+
+const feed = {
+  id: 'F2', ref: 'F2', entry: 10, field: 'summary', start: 3, length: item.snippet.length,
+  url: 'https://example.org/feed', sha256: collection, change: 'new_evidence',
+  partial_text: true, unread_content: 'external', terms: ['private search'],
+};
+const headline = {
+  id: 'H1', ref: 'H1', entry: 4, field: 'aria', sha256: collection, change: 'known',
+  read_status: 'shared_page', terms: ['private search'],
+};
+const bounds = {
+  since: '2024-02-29', until: '2024-03-02', date_kind: 'submitted',
+  precision: 'day', field: 'created_at_i',
+};
+
+test('the review list retains physical lines and labels without indexing their contents', () => {
+  const rows = [
+    { ...item, kind: 'outbound_link', headline, via: 'https://example.org/list' },
+    { ...item, kind: 'website_candidate' },
+    { ...item, match_type: 'link_only', quote: 'ignored link wording' },
+    { ...item, metadata_only: true, feed: { ...feed, field: 'title' } },
+    { ...item, snippet: '' },
+  ];
+  const data = parse('\r\n' + rows.map((r) => JSON.stringify(r)).join('\r\n\r\n'), core);
+  assert.equal(data.skipped, 5);
+  assert.equal(data.docs.length, 0);
+  assert.deepEqual(data.review.map((r) => r.line), [2, 4, 6, 8, 10]);
+  assert.deepEqual(data.review.map((r) => r.reason), ['link', 'directory', 'link', 'metadata', 'metadata']);
+  const { source } = data.review[0];
+  assert.equal(source.headline.status, 'shared_page');
+  assert.equal(source.headline.url, 'https://example.org/list');
+  assert.equal(source.kind, undefined);
+  assert.throws(() => core.normalizeWeb({ ...source, kind: 'snippet' }));
+  assert.throws(() => core.normalizeWeb({ ...data.review[3].source, kind: 'excerpt' }));
+  assert.doesNotMatch(JSON.stringify(data), /private search|ignored link wording|public summary/);
+});
+
+test('a feed position and text flags survive round trips without repeating the indexed text', () => {
+  const row = { ...item, kind: 'feed_entry', source: 'feed/atom', publisher: 'Observatory', feed };
+  const docs = pack(row, { ...row, feed: { ...feed, entry: 1 } }).docs;
+  const info = docs[0].web.feed;
+  assert.equal(info.ref, 'F2');
+  assert.equal(info.entry, 10);
+  assert.equal(info.partial, true);
+  assert.equal(info.unread, 'external');
+  assert.equal(info.terms, undefined);
+  assert.equal(docs[0].web.publisher, 'Observatory');
+  const restored = combine([], { version: 1, docs: JSON.parse(JSON.stringify(docs)) });
+  assert.deepEqual(restored, docs);
+  assert.equal(core.selectEvidence(restored).length, 1);
+  const filters = { channel: 'feed' };
+  const result = selectedSearch(restored, 'summary', filters);
+  const data = core.exportMatches('summary', result, {}, filters);
+  assert.equal(data.filters.channel, 'feed');
+  assert.equal(data.total, 1);
+  assert.deepEqual(data.sources.map((ref) => ref.web.feed.entry), [10, 1]);
+  assert.equal(selectedSearch(docs, 'Observatory').total, 0);
+  assert.equal(selectedSearch(docs, 'summary', { channel: 'window' }).total, 0);
+  const old = pack({ ...row, feed: { ...feed, ref: undefined, change: undefined } });
+  assert.equal(old.docs[0].web.feed.ref, 'F2');
+  assert.equal(old.docs[0].web.feed.change, undefined);
+});
+
+test('combine channel filters with report, round and contribution on the same observation', () => {
+  const a = collected('R1', 'new_url', { feed: { ...feed, ref: 'R1/F2' } });
+  const b = collected('R2', 'repeat', {
+    window: bounds, window_id: 'D6', window_change: 'new_url', window_match: 'outside',
+  });
+  const docs = pack(a, b, item).docs;
+  const second = docs[1].web;
+  assert.deepEqual(second.window, {
+    id: 'D6', since: bounds.since, until: bounds.until, dateKind: 'submitted',
+    field: 'created_at_i', precision: 'day', change: 'new_url', match: 'outside',
+  });
+  assert.equal(second.origin.change, 'repeat');
+  assert.equal(second.dateKind, 'updated');
+  assert.equal(core.selectEvidence(docs, { channel: 'window', change: 'new_url' }).length, 0);
+  assert.equal(core.selectEvidence(docs, { channel: 'window', change: 'repeat' }).length, 1);
+  assert.equal(core.selectEvidence(docs, { channel: 'other' }).length, 1);
+  assert.equal(core.selectEvidence(docs, { channel: 'feed', batch: 'R2' }).length, 0);
+  assert.equal(core.selectEvidence(docs, { channel: 'feed', collection }).length, 1);
+  assert.deepEqual(core.referenceKeys(docs[0].web).slice(1), ['r1', 'r1#1', 'r1/f2', 'r1/f2#10']);
+  assert.equal(core.exactAddress(' Ｒ１／Ｆ２　＃１０ '), 'r1/f2#10');
+  assert.equal(core.exactAddress('R1 #1'), 'r1#1');
+  assert.equal(core.exactAddress('h1 #4'), 'h1#4');
+  assert.equal(core.exactAddress('D6'), 'd6');
+  assert.equal(core.exactAddress('D6 report'), '');
+});
+
+test('open bounds, whole years and old reports with no comparison remain usable', () => {
+  for (const window of [
+    { ...bounds, since: '' },
+    { ...bounds, until: '' },
+    { ...bounds, precision: 'year', since: '2024', until: '2025' },
+  ]) {
+    const entry = pack({ ...item, window }).docs[0].web.window;
+    assert.equal(entry.since, window.since);
+    assert.equal(entry.until, window.until);
+    assert.equal(entry.id, undefined);
+  }
+});
+
+test('unknown report identity never becomes a verified collection or changes round totals', () => {
+  const before = collected('R1', 'new_url', { collection_id: undefined, task: 'one' });
+  const after = collected('R2', 'repeat', { collection_id: undefined, task: 'two' });
+  const data = pack(before, after);
+  assert.equal(data.legacy, true);
+  assert.equal(data.docs[0].web.origin, undefined);
+  assert.equal(data.docs[1].web.unidentified.batch, 'R2');
+  assert.deepEqual(core.sourceOverview(data.docs).rounds, []);
+  assert.equal(core.selectEvidence(data.docs, { batch: 'R2' }).length, 0);
+  assert.equal(core.selectEvidence(data.docs)[0].references.length, 2);
+  assert.throws(() => pack(before), /line 1/);
+  assert.throws(() => pack(item, before, after), /line 2/);
+  assert.throws(() => pack(before, collected('R2', 'repeat')), /line 2/);
+  assert.throws(() => pack(before, after, item), /line 3/);
+});
+
+test('malformed navigation and channel metadata fail on import and when reopened', () => {
+  const old = { ...item, kind: 'outbound_link', headline };
+  const record = pack(old).review[0].source;
+  for (const url of ['mailto:test@example.org', 'https://a:b@example.org', 'https:////example.org']) {
+    assert.throws(() => pack({ ...old, url }));
+    assert.throws(() => pack({ ...old, via: url }));
+    assert.throws(() => pack({ ...item, feed: { ...feed, url } }));
+    assert.throws(() => core.reviewSource({ ...record, headline: { ...record.headline, url } }));
+  }
+  const valid = pack({ ...item, feed }).docs[0].web;
+  for (const bad of [
+    { entry: 0 }, { entry: 1.5 }, { start: -1 }, { length: 0 }, { sha256: 'bad' },
+    { field: 'script' }, { ref: 'R0/F2' }, { ref: 'H2' }, { change: 'verified' },
+  ]) {
+    assert.throws(() => pack({ ...item, feed: { ...feed, ...bad } }));
+    assert.throws(() => core.normalizeWeb({ ...valid, feed: { ...valid.feed, ...bad } }));
+  }
+  assert.throws(() => pack(collected('R2', 'repeat', { feed: { ...feed, ref: 'R1/F2' } })));
+  assert.throws(() => pack({ ...old, headline: { ...headline, read_status: 'confirmed' } }));
+  assert.throws(() => pack({ ...item, metadata_only: 'false' }));
+  assert.throws(() => pack({ ...item, window_id: 'D6' }));
+  for (const bad of [
+    { since: '2023-02-29' }, { until: '2024-01-31' }, { field: 1 }, { precision: 'month' },
+  ]) assert.throws(() => pack({ ...item, window: { ...bounds, ...bad } }));
+});
+
+test('manual review is separate from workspace storage and merges only identical positions', () => {
+  const { review } = pack({ ...item, snippet: '' }, { ...item, snippet: '' });
+  const saved = core.mergeReview([], review);
+  saved[0].checked = true;
+  const batch = core.exportReview(saved);
+  assert.equal(batch.records.length, 2);
+  assert.deepEqual(core.mergeReview(saved, review), saved);
+  assert.deepEqual(core.importReview([], JSON.parse(JSON.stringify(batch))), saved);
+  assert.throws(() => combine([], batch));
+  assert.throws(() => core.importReview([], { version: 1, docs: [] }));
+  assert.throws(() => core.importReview([], { ...batch, records: [{ ...saved[0], checked: 'yes' }] }));
+  const bad = { ...review[0], source: { ...review[0].source, url: 'file:///a' } };
+  assert.throws(() => core.mergeReview(saved, [review[1], bad]));
+  assert.equal(saved[0].checked, true);
+  assert.equal(saved.length, 2);
+});

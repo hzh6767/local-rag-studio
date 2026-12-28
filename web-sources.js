@@ -4,7 +4,10 @@
 // entries are useful for navigation but cannot substitute for a passage.
 function parseWebSources(input, core) {
   const docs = [];
+  const review = [];
   let lines = 0;
+  const unidentified = new Set();
+  let legacy = false;
   let skipped = 0;
   for (const [index, line] of input
     .replace(/^\uFEFF/u, '')
@@ -15,13 +18,11 @@ function parseWebSources(input, core) {
     try {
       const row = JSON.parse(line);
       if (!row || typeof row.title !== 'string' || typeof row.kind !== 'string') throw new Error();
-      if (
-        ['website_candidate', 'outbound_link'].includes(row.kind) ||
-        row.match_type === 'link_only'
-      ) {
-        skipped++;
-        continue;
-      }
+      if (row.metadata_only !== undefined && typeof row.metadata_only !== 'boolean')
+        throw new Error();
+      const reason = row.kind === 'website_candidate' ? 'directory'
+        : row.kind === 'outbound_link' || row.match_type === 'link_only' || row.headline ? 'link'
+        : row.metadata_only || row.feed?.field === 'title' ? 'metadata' : '';
       const aggregate = !row.result_id && Array.isArray(row.sources);
       if (aggregate && row.sources.some((item) => typeof item !== 'string')) throw new Error();
       const source = {
@@ -35,8 +36,16 @@ function parseWebSources(input, core) {
       // original position we can safely attach to a specific passage.
       if (!aggregate && ['collection_id', 'batch', 'original_hit', 'contribution']
         .some((key) => Object.hasOwn(row, key))) {
-        source.publisher = row.publisher;
-        source.origin = {
+        // Pre-release combined files lack a cross-file report ID. Keep
+        // only their own positions. A partial or mixed file is still an error.
+        const missingID = !Object.hasOwn(row, 'collection_id');
+        if (missingID) {
+          if (typeof row.task !== 'string' || !row.task || (lines > 1 && !legacy))
+            throw new Error();
+          legacy = true;
+          unidentified.add(row.batch);
+        }
+        source[missingID ? 'unidentified' : 'origin'] = {
           collection: row.collection_id,
           batch: row.batch,
           hit: row.id,
@@ -46,8 +55,45 @@ function parseWebSources(input, core) {
           timeMatch: row.original_time_match,
         };
       }
-      const snippet = (row.snippet ?? '').trim();
-      const quote = aggregate ? '' : (row.quote ?? '').trim();
+      if (legacy && !source.unidentified) throw new Error();
+      if (row.feed !== undefined) {
+        source.feed = {
+          ...row.feed,
+          // Older standalone feeds had an ID but no derived comparison.
+          ref: row.feed.ref === undefined && !source.origin ? row.feed.id : row.feed.ref,
+          partial: row.feed.partial_text,
+          unread: row.feed.unread_content,
+        };
+      }
+      if (row.headline !== undefined) {
+        source.headline = { ...row.headline, status: row.headline.read_status, url: row.via };
+      }
+      if (!aggregate && ['window', 'window_id', 'window_change', 'window_match']
+        .some((key) => Object.hasOwn(row, key))) {
+        source.window = {
+          ...row.window,
+          id: row.window_id,
+          dateKind: row.window.date_kind,
+          change: row.window_change,
+          match: row.window_match,
+        };
+      }
+      const snippet = reason ? '' : (row.snippet ?? '').trim();
+      const quote = reason || aggregate ? '' : (row.quote ?? '').trim();
+      // Keep older saved evidence IDs stable when no channel or round is attached.
+      if (source.origin || source.unidentified || source.feed || source.window || (!quote && !snippet))
+        source.publisher = row.publisher;
+      if (!quote && !snippet) {
+        const ref = core.reviewSource(source);
+        review.push({
+          line: index + 1,
+          reason: reason || 'metadata',
+          name: row.title.trim() || new URL(ref.url).host,
+          source: ref,
+        });
+        skipped++;
+        continue;
+      }
       function add(text, kind) {
         core.checkSource(text);
         const web = core.normalizeWeb({
@@ -64,7 +110,6 @@ function parseWebSources(input, core) {
       }
       if (quote) add(quote, row.kind === 'page_excerpt' ? 'excerpt' : 'supplied');
       if (snippet && snippet !== quote) add(snippet, 'snippet');
-      if (!quote && !snippet) skipped++;
     } catch {
       throw new Error(
         'Cannot import line ' +
@@ -74,7 +119,9 @@ function parseWebSources(input, core) {
     }
   }
   if (!lines) throw new Error('The search file is empty.');
-  return { version: 1, docs, lines, skipped };
+  if (legacy && unidentified.size < 2)
+    throw new Error('Cannot import line 1. Missing report ID or incomplete legacy report.');
+  return { version: 1, docs, review, lines, skipped, legacy };
 }
 
 if (typeof module !== 'undefined' && module.exports) module.exports = parseWebSources;

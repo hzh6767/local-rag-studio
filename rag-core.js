@@ -797,7 +797,10 @@ function exportMatches(query, results, settings, filters = {}) {
     version: 1,
     query,
     settings: options,
-    filters: { kind, collection, batch, change },
+    filters: {
+      kind, collection, batch, change,
+      ...(['feed', 'window', 'other'].includes(filters.channel) && { channel: filters.channel }),
+    },
     total: matches.length,
     passages,
     matches,
@@ -812,11 +815,10 @@ function checkSource(text) {
     throw new Error('Split this document into files of at most 500,000 characters.');
 }
 
-function normalizeOrigin(origin) {
+function normalizeOrigin(origin, identified = true) {
   if (
     !origin ||
-    typeof origin.collection !== 'string' ||
-    !/^[0-9a-f]{64}$/u.test(origin.collection) ||
+    (identified && (typeof origin.collection !== 'string' || !/^[0-9a-f]{64}$/u.test(origin.collection))) ||
     typeof origin.batch !== 'string' ||
     !/^R[1-9][0-9]{0,12}$/u.test(origin.batch) ||
     !Number.isSafeInteger(origin.hit) || origin.hit < 1 ||
@@ -824,7 +826,7 @@ function normalizeOrigin(origin) {
     !['new_url', 'new_evidence', 'repeat'].includes(origin.change)
   ) throw new Error('Invalid observation address');
   const { collection, batch, hit, originalHit, change } = origin;
-  const clean = { collection, batch, hit, originalHit, change };
+  const clean = { ...(identified && { collection }), batch, hit, originalHit, change };
   if (origin.fetchedAt !== undefined && origin.fetchedAt !== '') {
     if (typeof origin.fetchedAt !== 'string' || origin.fetchedAt.length > 64)
       throw new Error('Invalid retrieval time');
@@ -838,23 +840,104 @@ function normalizeOrigin(origin) {
   return clean;
 }
 
-// Only keep metadata needed to find and classify the source. Validate it
-// both on first import and when reopening a workspace from disk.
-function normalizeWeb(web) {
-  if (!web || !['snippet', 'excerpt', 'supplied'].includes(web.kind))
-    throw new Error('Unknown web evidence type');
+function sourceURL(value) {
   if (
-    typeof web.url !== 'string' ||
-    !/^https?:\/\//iu.test(web.url) ||
-    /[\u0000-\u0020\\]/u.test(web.url)
-  )
-    throw new Error('Expected a full HTTP or HTTPS URL');
-  const url = new URL(web.url);
-  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password)
-    throw new Error('Invalid source address');
-  if (typeof web.resultId !== 'string' || !/^W[0-9a-f]{16}$/u.test(web.resultId))
+    typeof value !== 'string' ||
+    !/^https?:\/\/[^/?#]/iu.test(value) ||
+    /[\u0000-\u0020\\]/u.test(value)
+  ) throw new Error('Expected a full HTTP or HTTPS URL');
+  const parsed = new URL(value);
+  if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname ||
+    parsed.username || parsed.password) throw new Error('Invalid source address');
+  return value;
+}
+
+function entryAddress(row, type, origin) {
+  const pattern = type === 'feed' ? /^F[1-9]\d{0,12}$/u : /^H[1-9]\d{0,12}$/u;
+  if (!row || typeof row.id !== 'string' || !pattern.test(row.id) ||
+    typeof row.ref !== 'string' || !/^(?:R[1-9]\d{0,12}\/)?[FH][1-9]\d{0,12}$/u.test(row.ref) ||
+    row.ref.split('/').pop() !== row.id || (origin && row.ref !== origin.batch + '/' + row.id) ||
+    !Number.isSafeInteger(row.entry) || row.entry < 1 ||
+    typeof row.sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(row.sha256))
+    throw new Error('Invalid publisher record address');
+  const { id, ref, entry, field, sha256, change } = row;
+  return { id, ref, entry, field, sha256, ...(change !== undefined && { change }) };
+}
+
+function feedAddress(row, origin) {
+  const feed = entryAddress(row, 'feed', origin);
+  const { start, length } = row;
+  if (!['title', 'summary', 'description', 'text', 'html', 'content'].includes(feed.field) ||
+    !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) || length < 1 ||
+    !Number.isSafeInteger(start + length) ||
+    (feed.change !== undefined && !['new_url', 'new_evidence', 'repeat'].includes(feed.change)))
+    throw new Error('Invalid feed position');
+  feed.start = start;
+  feed.length = length;
+  if (row.url !== undefined && row.url !== '') feed.url = sourceURL(row.url);
+  if (row.partial !== undefined && typeof row.partial !== 'boolean')
+    throw new Error('Invalid feed preview flag');
+  if (row.partial) feed.partial = true;
+  if (row.unread !== undefined) {
+    if (!['external', 'unsupported'].includes(row.unread)) throw new Error('Invalid feed content flag');
+    feed.unread = row.unread;
+  }
+  return feed;
+}
+
+function headlineAddress(row, origin) {
+  const headline = entryAddress(row, 'headline', origin);
+  const states = ['read', 'shared_page', 'pending', 'deferred', 'other_terms', 'no_matching_text', 'error'];
+  if (!['caption', 'title', 'aria', 'alt'].includes(row.field) ||
+    !['known', 'additional'].includes(row.change) || !states.includes(row.status))
+    throw new Error('Invalid publisher list entry');
+  headline.status = row.status;
+  if (row.url !== undefined && row.url !== '') headline.url = sourceURL(row.url);
+  return headline;
+}
+
+function windowAddress(row) {
+  if (!row || typeof row !== 'object') throw new Error('Invalid date window');
+  const { id, since, until, field, dateKind, precision, change, match } = row;
+  const clean = {};
+  function isDate(value) {
+    if (value === '') return true; // A provider may support an open bound.
+    if (typeof value !== 'string' || value.startsWith('0000')) return false;
+    if (precision === 'year') return /^\d{4}$/u.test(value);
+    if (precision !== 'day' || !/^\d{4}-\d\d-\d\d$/u.test(value)) return false;
+    const date = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+  }
+  if (!isDate(since) || !isDate(until) || !(since || until) ||
+    (since && until && since > until) ||
+    typeof field !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(field) ||
+    typeof dateKind !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/u.test(dateKind))
+    throw new Error('Invalid date bounds or provider field');
+  // The earliest reports carried bounds without an address or comparison.
+  if (id !== undefined) {
+    if (typeof id !== 'string' || !/^D[1-9]\d{0,12}$/u.test(id))
+      throw new Error('Invalid date window ID');
+    clean.id = id;
+  }
+  if (change !== undefined) {
+    if (!['new_url', 'new_evidence', 'repeat'].includes(change))
+      throw new Error('Invalid window comparison');
+    clean.change = change;
+  }
+  if (match !== undefined) {
+    if (!['inside', 'outside', 'uncertain', 'unknown'].includes(match))
+      throw new Error('Invalid window date classification');
+    clean.match = match;
+  }
+  return { ...clean, since, until, field, dateKind, precision };
+}
+
+// Carry a small allowlist of locating metadata. A review item has no evidence
+// kind. The workspace loader accepts only sources with an evidence kind.
+function normalizeReference(web, kind) {
+  if (!web || typeof web.resultId !== 'string' || !/^W[0-9a-f]{16}$/u.test(web.resultId))
     throw new Error('Invalid result ID');
-  const clean = { url: web.url, kind: web.kind, resultId: web.resultId };
+  const clean = { url: sourceURL(web.url), ...(kind && { kind }), resultId: web.resultId };
   for (const key of ['provider', 'locator', 'date', 'dateKind', 'publisher']) {
     if (web[key] == null || web[key] === '') continue;
     if (typeof web[key] !== 'string' || web[key].length > 2000)
@@ -862,17 +945,95 @@ function normalizeWeb(web) {
     clean[key] = web[key];
   }
   if (web.origin !== undefined) clean.origin = normalizeOrigin(web.origin);
+  if (web.unidentified !== undefined) {
+    if (clean.origin) throw new Error('Conflicting report references');
+    clean.unidentified = normalizeOrigin(web.unidentified, false);
+  }
+  if (web.feed !== undefined) clean.feed = feedAddress(web.feed, clean.origin || clean.unidentified);
+  if (web.window !== undefined) clean.window = windowAddress(web.window);
+  if (web.headline !== undefined) clean.headline = headlineAddress(web.headline, clean.origin || clean.unidentified);
+  if ([clean.feed, clean.window, clean.headline].filter(Boolean).length > 1)
+    throw new Error('Ambiguous discovery channel');
+  if (kind && (clean.headline || clean.feed?.field === 'title'))
+    throw new Error('Navigation entries cannot supply evidence');
   return clean;
+}
+
+function normalizeWeb(web) {
+  if (!web || !['snippet', 'excerpt', 'supplied'].includes(web.kind))
+    throw new Error('Unknown web evidence type');
+  return normalizeReference(web, web.kind);
+}
+
+function reviewSource(web) {
+  return normalizeReference(web);
+}
+
+// Review rows are navigation aids, kept separately from documents and their
+// search index. Merge exact repetitions while keeping independent positions.
+function mergeReview(existing, incoming) {
+  const rows = new Map();
+  for (const row of [...existing, ...incoming]) {
+    if (!row || !Number.isSafeInteger(row.line) || row.line < 1 ||
+      !['metadata', 'directory', 'link'].includes(row.reason) ||
+      typeof row.name !== 'string' || !row.name.trim() ||
+      (row.checked !== undefined && typeof row.checked !== 'boolean'))
+      throw new Error('Invalid review row');
+    const { line, reason, name } = row;
+    const source = reviewSource(row.source);
+    const entry = { line, reason, name: name.trim(), source };
+    const key = JSON.stringify(entry);
+    rows.set(key, { ...entry, checked: rows.get(key)?.checked || row.checked === true });
+  }
+  return [...rows.values()];
+}
+
+function exportReview(rows) {
+  return {
+    format: 'local-rag-review',
+    version: 1,
+    records: mergeReview([], rows),
+    note: 'Links for manual review only. The checked flag records user progress, not verification.',
+  };
+}
+
+function importReview(existing, data) {
+  if (data?.format !== 'local-rag-review' || data.version !== 1 || !Array.isArray(data.records))
+    throw new Error('Expected a version 1 review list');
+  return mergeReview(existing, data.records);
+}
+
+function referenceKeys(source) {
+  if (!source) return [];
+  const keys = [source.resultId];
+  const origin = source.origin || source.unidentified;
+  if (origin) keys.push(origin.batch, origin.batch + '#' + origin.originalHit);
+  const item = source.feed || source.headline;
+  if (item) keys.push(item.ref, item.ref + '#' + item.entry);
+  if (source.window?.id) keys.push(source.window.id);
+  return keys.map((key) => key.toLowerCase());
+}
+
+// An address lookup must not fall through to a substring in a title.
+function exactAddress(text) {
+  const value = text.normalize('NFKC').toLowerCase().trim().replace(/\s*#\s*/u, '#');
+  return /^(?:w[0-9a-f]{16}|d[1-9]\d*|(?:r[1-9]\d*\/)?[fh][1-9]\d*(?:#[1-9]\d*)?|r[1-9]\d*(?:#[1-9]\d*)?)$/u.test(value)
+    ? value : '';
+}
+
+function sourceChannel(web) {
+  return web?.feed ? 'feed' : web?.window ? 'window' : web ? 'other' : 'local';
 }
 
 // Apply every filter to one observation before grouping identical passages.
 // Keep the other matching references without boosting their retrieval weight.
-function selectEvidence(docs, { kind = 'all', collection, batch, change } = {}) {
+function selectEvidence(docs, { kind = 'all', collection, batch, change, channel } = {}) {
   const selected = [];
   const grouped = new Map();
   for (const doc of docs) {
     const origin = doc.web?.origin;
     if (kind !== 'all' && (doc.web?.kind || 'local') !== kind) continue;
+    if (channel && sourceChannel(doc.web) !== channel) continue;
     if (collection && origin?.collection !== collection) continue;
     if (batch && origin?.batch !== batch) continue;
     if (change && origin?.change !== change) continue;
@@ -880,7 +1041,7 @@ function selectEvidence(docs, { kind = 'all', collection, batch, change } = {}) 
       selected.push({ doc, references: [doc] });
       continue;
     }
-    const { origin: ignored, ...source } = doc.web;
+    const { origin: ignored, unidentified, feed, window, ...source } = doc.web;
     const key = JSON.stringify([doc.name, doc.text, source]);
     const previous = grouped.get(key);
     if (previous) previous.references.push(doc);
@@ -993,6 +1154,13 @@ const api = {
   excerpts,
   normalizeSettings,
   normalizeWeb,
+  reviewSource,
+  mergeReview,
+  exportReview,
+  importReview,
+  referenceKeys,
+  exactAddress,
+  sourceChannel,
   selectEvidence,
   sourceOverview,
   exportMatches,
