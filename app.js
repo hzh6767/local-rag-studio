@@ -727,13 +727,13 @@
     const added = rows.length - review.rows.length;
     const empty = !review.rows.length;
     review.rows = rows;
-    if (rows.length && window.matchMedia('(max-width: 620px)').matches) {
-      if (empty || $('#view-review').classList.contains('active')) $('#review-tools').open = false;
-      if ($('#view-review').classList.contains('active')) showReviewStart();
-    }
+    const compact = rows.length && window.matchMedia('(max-width: 620px)').matches;
+    const active = $('#view-review').classList.contains('active');
+    if (compact && (empty || active)) $('#review-tools').open = false;
     if (added) resetReview();
     else renderReview(review.start, true);
     reviewMessage(added + ' new rows in the review list.', '复核清单新增 ' + added + ' 条记录。');
+    if (compact && active) showReviewStart();
   }
 
   $('#show-review').addEventListener('click', openReview);
