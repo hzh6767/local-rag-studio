@@ -555,7 +555,10 @@
       .doc[hidden] {
         display: none;
       }
-      .doc, .hit {
+      /* Keep the compact list above the search box at its real height.
+         An estimated first row can move a citation during a click. */
+      #docs .doc:nth-child(n + 9),
+      #library-docs .doc:nth-child(n + 13) {
         content-visibility: auto;
         contain-intrinsic-size: auto 92px;
       }

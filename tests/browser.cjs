@@ -180,6 +180,10 @@ function exercise(width) {
   check($('#match-count').textContent === '1–1 of 1 matching passage', 'One continuous result');
   check($('.hit strong').textContent.endsWith('chunk 1–2'), 'Evidence has a range');
   check($('.citation').textContent.endsWith('#1–2'), 'Cite both chunks');
+  check(getComputedStyle($('#docs .doc')).contentVisibility !== 'auto',
+    'Measure the first source before scrolling to a citation');
+  check(getComputedStyle($('.hit')).contentVisibility !== 'auto',
+    'Lay out a full page of hits before navigating to evidence');
   click('.citation');
   check($('mark[aria-current]').textContent.includes('lunar station.'), 'Highlight the original phrase');
   click('.context');
