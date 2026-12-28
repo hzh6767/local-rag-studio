@@ -1,5 +1,29 @@
 'use strict';
 
+function pdfPassage(row, quote) {
+  const pdf = row.pdf;
+  if (row.kind !== 'pdf_excerpt' || row.source !== 'pdf' || !pdf || !quote ||
+    row.quote !== quote || row.snippet !== quote || row.category !== 'document' ||
+    row.task !== (row.batch ? row.batch + '/' : '') + 'pdf/' + pdf.key || row.via || !Array.isArray(pdf.terms)) throw new Error();
+  const numbered = pdf.ordinals !== undefined;
+  for (const map of [pdf.ordinals, pdf.context_ordinals]) {
+    if (map !== undefined && (!map || typeof map !== 'object' || Array.isArray(map) ||
+      Object.keys(map).some((name) => !pdf.terms.includes(name)))) throw new Error();
+  }
+  const terms = pdf.terms.map((name) => {
+    if (numbered && !Object.hasOwn(pdf.ordinals, name)) throw new Error();
+    const item = { name };
+    if (numbered) item.ordinals = pdf.ordinals[name];
+    if (pdf.context_ordinals !== undefined && Object.hasOwn(pdf.context_ordinals, name))
+      item.context = pdf.context_ordinals[name];
+    return item;
+  });
+  return {
+    ref: pdf.ref, key: pdf.key, hit: row.id, method: pdf.method, sha256: pdf.sha256,
+    page: row.page, offset: pdf.offset, length: Array.from(quote).length, terms,
+  };
+}
+
 // Import matching text only. Titles, URLs, suggested queries and directory
 // entries are useful for navigation but cannot substitute for a passage.
 function parseWebSources(input, core) {
@@ -86,8 +110,12 @@ function parseWebSources(input, core) {
       }
       const snippet = reason ? '' : (row.snippet ?? '').trim();
       const quote = reason || aggregate ? '' : (row.quote ?? '').trim();
+      if (row.pdf !== undefined || (!aggregate && row.kind === 'pdf_excerpt')) {
+        if (aggregate) throw new Error();
+        source.pdf = pdfPassage(row, quote);
+      }
       // Keep older saved evidence IDs stable when no channel or round is attached.
-      if (source.origin || source.unidentified || source.feed || source.window || (!quote && !snippet))
+      if (source.origin || source.unidentified || source.feed || source.window || source.pdf || (!quote && !snippet))
         source.publisher = row.publisher;
       if (!quote && !snippet) {
         const ref = core.reviewSource(source);
@@ -106,7 +134,7 @@ function parseWebSources(input, core) {
           ...source,
           kind,
           locator: kind === 'snippet' ? undefined : row.locator,
-        });
+        }, text);
         const name = row.title.trim() || new URL(web.url).host;
         // A stable hint for repeat imports. mergeWorkspace always compares
         // full content and metadata before treating a collision as a copy.
@@ -114,7 +142,7 @@ function parseWebSources(input, core) {
           'web-' + web.resultId + '-' + core.hash(JSON.stringify([name, text, web])).toString(36);
         docs.push({ id, name, text, web });
       }
-      if (quote) add(quote, row.kind === 'page_excerpt' ? 'excerpt' : 'supplied');
+      if (quote) add(quote, row.kind === 'page_excerpt' || source.pdf?.method === 'publisher' ? 'excerpt' : 'supplied');
       if (snippet && snippet !== quote) add(snippet, 'snippet');
     } catch {
       throw new Error(

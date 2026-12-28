@@ -344,6 +344,13 @@ function sourceOf(chunk) {
     source.text.slice(range.start, range.end) === chunk.text ? source : null;
 }
 
+// JS slices count UTF-16 code units. A search report locates text by code
+// point on a physical page. Convert within the verified imported excerpt.
+function pageRange(page, offset, text, start, end) {
+  const first = offset + Array.from(text.slice(0, start)).length;
+  return { page, start: first, end: first + Array.from(text.slice(start, end)).length };
+}
+
 // Only consecutive passages from the very same split can support a range.
 // A caller supplying arbitrary chunk objects gets independent matches.
 function exactMatches(chunks, phrases) {
@@ -450,6 +457,9 @@ function termWeight(term, frequency) {
 // Keep just enough word context for excerpts. A result never needs to
 // reference the complete document.
 const edges = new WeakMap();
+// Only genuine chunks retain their original short PDF excerpt. Never join
+// independent records based on a shared URL, page number or display name.
+const pdfInputs = new WeakMap();
 
 // Each posting carries one exact term frequency per chunk. Only matching
 // postings contribute to the weighted coverage and sparse TF-IDF cosine.
@@ -584,11 +594,17 @@ function retrievalIndex(chunks) {
           const { [SOURCE]: source, ...chunk } = chunks[index];
           const hit = { ...chunk, ...metrics };
           delete hit.sourceRange;
+          delete hit.pdfRange;
           if (source && sourceOf(chunks[index])) {
             hit.sourceRange = {
               start: source.offset + source.ranges[hit.position].start,
               end: source.offset + source.ranges[hit.endPosition ?? hit.position].end,
             };
+          }
+          const pdf = hit.web?.pdf;
+          if (hit.sourceRange && pdf && source.offset === 0 && Array.from(source.text).length === pdf.length) {
+            pdfInputs.set(hit, source);
+            hit.pdfRange = pageRange(pdf.page, pdf.offset, source.text, hit.sourceRange.start, hit.sourceRange.end);
           }
           if (hit.sourceRange && source.ranges.length > 1) {
             const { value, ranges, wordRanges } = wordLayout(source);
@@ -617,8 +633,13 @@ function retrievalIndex(chunks) {
 // Separate quoted terms still need one sentence to support a single citation.
 function quoteCandidates(hit, phrases) {
   const { text } = hit;
+  // Wide Web Search retains tabs between PDF columns. A literal spanning
+  // columns may locate a result, but it cannot establish a single quotation.
+  const boundary = hit.web?.pdf
+    ? /(?<=[.!?])\s+|(?<=[。！？])|[\r\n\t]+/u
+    : /(?<=[.!?])\s+|(?<=[。！？])|[\r\n]+/u;
   const sentences = text
-    .split(/(?<=[.!?])\s+|(?<=[。！？])|[\r\n]+/u)
+    .split(boundary)
     .map((s) => s.trim())
     .filter(Boolean);
   let cursor = 0;
@@ -632,9 +653,92 @@ function quoteCandidates(hit, phrases) {
   const width = phrases.length === 1 ? phrases[0].length : 0;
   const candidates = [];
   for (const [left, right] of matchRanges(view, phrases, 0, ranges.length, width)) {
-    candidates.push({ start: ranges[left].start, end: ranges[right].end });
+    const start = ranges[left].start;
+    const end = ranges[right].end;
+    if (hit.web?.pdf && text.slice(start, end).includes('\t')) continue;
+    candidates.push({ start, end });
   }
   return candidates;
+}
+
+// A cut inside 173.25 must not leave "173" or "73.25" looking like the
+// reported value. Move the entire split number into the adjacent context.
+// Work in original page text so normalization never changes an offset.
+function trimPdfNumber(hit, span) {
+  const source = pdfInputs.get(hit);
+  if (!source || source.ranges.length === 1) return false;
+  const { start, end } = hit.sourceRange;
+  if (span.start > 0 && span.end < hit.text.length) return false;
+  const numbers = /[+＋−－-]?\p{Nd}+(?:[.,．，٫٬:/：／−－–-]\p{Nd}+)*(?:[eE][+−-]?\p{Nd}+)?[%％]?/gu;
+  let changed = false;
+  for (const match of source.text.matchAll(numbers)) {
+    const left = match.index;
+    const right = left + match[0].length;
+    if (left < start && start < right && span.start === 0) {
+      span.start = right - start;
+      changed = true;
+    }
+    if (left < end && end < right && span.end === hit.text.length) {
+      span.end = left - start;
+      changed = true;
+    }
+  }
+  if (changed) {
+    while (span.start < span.end && /\s/u.test(hit.text[span.start])) span.start++;
+    while (span.start < span.end && /\s/u.test(hit.text[span.end - 1])) span.end--;
+  }
+  return changed;
+}
+
+// A measurement or qualifier can be in the sentence beside the match.
+// Keep it visibly separate and inside this exact imported page excerpt.
+// It has no effect on retrieval, quotation selection or match counts.
+function pdfNeighbors(selected, hits) {
+  const occupied = selected.map(({ rank, sourceRange }) => ({
+    source: pdfInputs.get(hits[rank]), ...sourceRange,
+  }));
+  for (const row of selected) {
+    const hit = hits[row.rank];
+    const source = pdfInputs.get(hit);
+    if (!source || !row.sourceRange) continue;
+    const { text } = source;
+    const { page, offset } = hit.web.pdf;
+    const { start, end } = row.sourceRange;
+    row.pdfRange = pageRange(page, offset, text, start, end);
+
+    // Imported PDF passages are at most 300 code points. Keep the rest of
+    // the same line and column so “approx.” and intervening sentences cannot
+    // hide a value. The selected sentence stays inside the ranked chunk.
+    const boundary = /[\r\n\t]/u;
+    let from = start;
+    let to = end;
+    while (from && !boundary.test(text[from - 1])) from--;
+    while (to < text.length && !boundary.test(text[to])) to++;
+    const context = [];
+    function add(side, from, to) {
+      for (const s of occupied) {
+        if (s.source !== source || s.start >= to || s.end <= from) continue;
+        if (side === 'before') from = s.end;
+        else to = s.start;
+      }
+      if (to <= from) return;
+      const part = text.slice(from, to);
+      const value = part.trim();
+      if (!value) return;
+      from += part.length - part.trimStart().length;
+      to = from + value.length;
+      const outside = from < hit.sourceRange.start || to > hit.sourceRange.end;
+      context.push({
+        side, text: value, sourceRange: { start: from, end: to },
+        pdfRange: pageRange(page, offset, text, from, to),
+        ...(outside && { extendsChunk: true }),
+      });
+      occupied.push({ source, start: from, end: to });
+    }
+    add('before', from, start);
+    add('after', end, to);
+    if (context.length) row.context = context;
+  }
 }
 
 // Only quote text that contains a query term. Use the containing chunk as
@@ -661,12 +765,16 @@ function excerpts(query, hits, limit = 4) {
     const sentences = quoteCandidates(hit, phrases);
     const bounds = edges.get(hit);
     for (const [index, span] of sentences.entries()) {
+      const trimmed = trimPdfNumber(hit, span);
+      if (span.end <= span.start) continue;
       const sentence = hit.text.slice(span.start, span.end);
+      if (trimmed && phrases.length && !containsPhrases(sentence, phrases)) continue;
       let text = sentence;
       if (!phrases.length && bounds && (bounds.prefix || bounds.suffix)) {
         const folded = fold(sentence);
-        const start = index === 0 ? bounds.prefix : 0;
-        const end = index === sentences.length - 1 ? folded.length - bounds.suffix : folded.length;
+        const start = index === 0 && !span.start ? bounds.prefix : 0;
+        const end = index === sentences.length - 1 && span.end === hit.text.length
+          ? folded.length - bounds.suffix : folded.length;
         text = folded.slice(start, Math.max(start, end));
       }
       const found = new Set(terms(text));
@@ -701,11 +809,15 @@ function excerpts(query, hits, limit = 4) {
   const selected = [];
   for (const { sentence, rank, matches, strength, sourceRange } of candidates) {
     if (strength < 0.4 * best || selected.length >= limit) break;
-    const key = normalized(sentence);
+    const web = hits[rank].web;
+    const key = web?.pdf
+      ? JSON.stringify([editionId(web), web.pdf.page, web.pdf.offset, normalized(sentence)])
+      : normalized(sentence);
     if (seen.has(key)) continue;
     seen.add(key);
     selected.push({ sentence, rank, matches, ...(sourceRange && { sourceRange }) });
   }
+  pdfNeighbors(selected, hits);
   return selected;
 }
 
@@ -760,9 +872,11 @@ function sourceOverview(docs) {
 function exportMatches(query, results, settings, filters = {}) {
   const { kind = 'all', collection = '', batch = '', change = '' } = filters;
   const options = normalizeSettings(settings);
-  const passages = excerpts(query, results.page(0, options.topK)).map(({ sentence, rank, sourceRange }) => ({
-    text: sentence, rank: rank + 1, ...(sourceRange && { sourceRange }),
-  }));
+  const passages = excerpts(query, results.page(0, options.topK))
+    .map(({ sentence, rank, sourceRange, pdfRange, context }) => ({
+      text: sentence, rank: rank + 1, ...(sourceRange && { sourceRange }),
+      ...(pdfRange && { pdfRange }), ...(context && { context }),
+    }));
   const sources = new Map();
   const matches = [];
   const size = 200;
@@ -784,6 +898,7 @@ function exportMatches(query, results, settings, filters = {}) {
         ...(hit.endPosition != null ? { endChunk: hit.endPosition + 1 } : {}),
         sourceIds: ids,
         ...(hit.sourceRange && { sourceRange: hit.sourceRange }),
+        ...(hit.pdfRange && { pdfRange: hit.pdfRange }),
         text: hit.text,
         score: hit.score,
         termCoverage: hit.lexical,
@@ -799,7 +914,9 @@ function exportMatches(query, results, settings, filters = {}) {
     settings: options,
     filters: {
       kind, collection, batch, change,
-      ...(['feed', 'window', 'other'].includes(filters.channel) && { channel: filters.channel }),
+      ...(['feed', 'window', 'pdf', 'other'].includes(filters.channel) && { channel: filters.channel }),
+      ...(filters.edition && { edition: filters.edition }),
+      ...(filters.page && { page: filters.page }),
     },
     total: matches.length,
     passages,
@@ -916,6 +1033,80 @@ function listAddress(row, origin, type) {
   return item;
 }
 
+// PDF offsets in search reports count Unicode code points in the cleaned
+// physical page. Local chunk ranges are UTF-16 offsets inside the quotation.
+function pdfAddress(row, web, origin) {
+  const url = new URL(web.url);
+  if (!row || typeof row !== 'object' || Array.isArray(row) || web.provider !== 'pdf' ||
+    url.protocol !== 'https:' || !/\.pdf$/iu.test(url.pathname) || url.port || /[?#]/u.test(web.url) ||
+    !['publisher', 'local_pdf', 'local_text'].includes(row.method) ||
+    web.kind !== (row.method === 'publisher' ? 'excerpt' : 'supplied') ||
+    typeof row.key !== 'string' || !/^[a-f0-9]{20}$/u.test(row.key) ||
+    typeof row.ref !== 'string' || !/^(?:R[1-9]\d{0,12}\/)?P[1-9]\d{0,12}$/u.test(row.ref) ||
+    (origin ? !row.ref.startsWith(origin.batch + '/') || row.hit !== origin.hit : row.ref.includes('/')) ||
+    typeof row.sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(row.sha256) ||
+    !Number.isSafeInteger(row.hit) || row.hit < 1 ||
+    !Number.isInteger(row.page) || row.page < 1 || row.page > 100000 ||
+    !Number.isInteger(row.offset) || row.offset < 0 ||
+    !Number.isInteger(row.length) || row.length < 1 || row.length > 300 ||
+    row.offset + row.length > 200000 ||
+    web.locator !== 'PDF page ' + row.page + ' · extracted characters ' +
+      (row.offset + 1) + '–' + (row.offset + row.length) ||
+    !Array.isArray(row.terms) || !row.terms.length || row.terms.length > 48)
+    throw new Error('Invalid PDF page or excerpt reference');
+  const { ref, key, hit, page, offset, length, method, sha256 } = row;
+  const names = new Set();
+  function interval(pair, lo, hi) {
+    if (!Array.isArray(pair) || pair.length !== 2 ||
+      !Number.isSafeInteger(pair[0]) || !Number.isSafeInteger(pair[1]) ||
+      pair[0] < lo || pair[1] < pair[0] || pair[1] > hi)
+      throw new Error('Invalid PDF occurrence range');
+    return [pair[0], pair[1]];
+  }
+  const terms = row.terms.map((term) => {
+    const name = term?.name;
+    if (typeof name !== 'string' || !name.trim() || Array.from(name).length > 120 || names.has(name))
+      throw new Error('Invalid PDF search term');
+    names.add(name);
+    const value = { name };
+    if (term.ordinals !== undefined) value.ordinals = interval(term.ordinals, 1, Number.MAX_SAFE_INTEGER);
+    if (term.context !== undefined) {
+      if (!value.ordinals) throw new Error('Missing PDF occurrence range');
+      value.context = interval(term.context, ...value.ordinals);
+    }
+    return value;
+  });
+  return { ref, key, hit, page, offset, length, method, sha256, terms };
+}
+
+function editionId(web) {
+  return web?.pdf ? web.resultId + '@' + web.pdf.sha256 : '';
+}
+
+// Counts are for the excerpts present in this workspace. The search audit
+// and the original PDF may contain many more pages.
+function pdfCatalog(docs) {
+  const editions = new Map();
+  for (const { web } of docs) {
+    if (!web?.pdf) continue;
+    const id = editionId(web);
+    if (!editions.has(id)) editions.set(id, {
+      id, url: web.url, sha256: web.pdf.sha256, methods: new Set(), pages: new Set(), records: 0,
+    });
+    const edition = editions.get(id);
+    edition.pages.add(web.pdf.page);
+    edition.methods.add(web.pdf.method);
+    edition.records++;
+  }
+  return [...editions.values()].map((row) => ({
+    ...row, methods: [...row.methods].sort(), pages: [...row.pages].sort((a, b) => a - b),
+  }));
+}
+
+function originalLink(web) {
+  return web.pdf ? web.url + '#page=' + web.pdf.page : web.url;
+}
+
 function windowAddress(row) {
   if (!row || typeof row !== 'object') throw new Error('Invalid date window');
   const { id, since, until, field, dateKind, precision, change, match } = row;
@@ -983,17 +1174,26 @@ function normalizeReference(web, kind) {
       clean.dateKind = 'published';
     }
   }
-  if ([clean.feed, clean.window, clean.headline, clean.sitemap].filter(Boolean).length > 1)
+  if (web.pdf !== undefined) {
+    clean.pdf = pdfAddress(web.pdf, clean, clean.origin || clean.unidentified);
+    // A file check supplies no publication date.
+    delete clean.date;
+    delete clean.dateKind;
+  }
+  if ([clean.feed, clean.window, clean.headline, clean.sitemap, clean.pdf].filter(Boolean).length > 1)
     throw new Error('Ambiguous discovery channel');
   if (kind && (clean.headline || clean.sitemap || clean.feed?.field === 'title'))
     throw new Error('Navigation entries cannot supply evidence');
   return clean;
 }
 
-function normalizeWeb(web) {
+function normalizeWeb(web, text) {
   if (!web || !['snippet', 'excerpt', 'supplied'].includes(web.kind))
     throw new Error('Unknown web evidence type');
-  return normalizeReference(web, web.kind);
+  const source = normalizeReference(web, web.kind);
+  if (source.pdf && text !== undefined && Array.from(text).length !== source.pdf.length)
+    throw new Error('PDF quote length differs from the recorded range');
+  return source;
 }
 
 function reviewSource(web) {
@@ -1042,29 +1242,32 @@ function referenceKeys(source) {
   const item = source.feed || source.headline || source.sitemap;
   if (item) keys.push(item.ref, item.ref + '#' + item.entry);
   if (source.window?.id) keys.push(source.window.id);
+  if (source.pdf) keys.push(source.pdf.ref, source.pdf.ref + '#' + source.pdf.page, editionId(source));
   return keys.map((key) => key.toLowerCase());
 }
 
 // An address lookup must not fall through to a substring in a title.
 function exactAddress(text) {
   const value = text.normalize('NFKC').toLowerCase().trim().replace(/\s*#\s*/u, '#');
-  return /^(?:w[0-9a-f]{16}|d[1-9]\d*|(?:r[1-9]\d*\/)?[fhm][1-9]\d*(?:#[1-9]\d*)?|r[1-9]\d*(?:#[1-9]\d*)?)$/u.test(value)
+  return /^(?:w[0-9a-f]{16}(?:@[0-9a-f]{64})?|d[1-9]\d*|(?:r[1-9]\d*\/)?[fhmp][1-9]\d*(?:#[1-9]\d*)?|r[1-9]\d*(?:#[1-9]\d*)?)$/u.test(value)
     ? value : '';
 }
 
 function sourceChannel(web) {
-  return web?.feed ? 'feed' : web?.window ? 'window' : web ? 'other' : 'local';
+  return web?.pdf ? 'pdf' : web?.feed ? 'feed' : web?.window ? 'window' : web ? 'other' : 'local';
 }
 
 // Apply every filter to one observation before grouping identical passages.
 // Keep the other matching references without boosting their retrieval weight.
-function selectEvidence(docs, { kind = 'all', collection, batch, change, channel } = {}) {
+function selectEvidence(docs, { kind = 'all', collection, batch, change, channel, edition, page } = {}) {
   const selected = [];
   const grouped = new Map();
   for (const doc of docs) {
     const origin = doc.web?.origin;
     if (kind !== 'all' && (doc.web?.kind || 'local') !== kind) continue;
     if (channel && sourceChannel(doc.web) !== channel) continue;
+    if (edition && editionId(doc.web) !== edition) continue;
+    if (page && doc.web?.pdf?.page !== page) continue;
     if (collection && origin?.collection !== collection) continue;
     if (batch && origin?.batch !== batch) continue;
     if (change && origin?.change !== change) continue;
@@ -1073,6 +1276,12 @@ function selectEvidence(docs, { kind = 'all', collection, batch, change, channel
       continue;
     }
     const { origin: ignored, unidentified, feed, window, ...source } = doc.web;
+    if (source.pdf) {
+      // Two checks of one passage share a rank. A new input edition or a
+      // different physical position keeps an independent citation.
+      const { method, sha256, page, offset, length } = source.pdf;
+      source.pdf = { method, sha256, page, offset, length };
+    }
     const key = JSON.stringify([doc.name, doc.text, source]);
     const previous = grouped.get(key);
     if (previous) previous.references.push(doc);
@@ -1111,7 +1320,7 @@ function mergeWorkspace(existing, data, newId) {
     checkSource(doc.text);
     const name = doc.name.trim() || 'Untitled';
     const next = { name, text: doc.text };
-    if (doc.web !== undefined) next.web = normalizeWeb(doc.web);
+    if (doc.web !== undefined) next.web = normalizeWeb(doc.web, doc.text);
     let id = typeof doc.id === 'string' && doc.id.trim() ? doc.id : '';
     const previous = byId.get(id);
     if (previous || !id) {
@@ -1185,6 +1394,9 @@ const api = {
   excerpts,
   normalizeSettings,
   normalizeWeb,
+  originalLink,
+  pdfCatalog,
+  editionId,
   reviewSource,
   mergeReview,
   exportReview,

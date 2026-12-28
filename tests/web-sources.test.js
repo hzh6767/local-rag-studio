@@ -650,3 +650,257 @@ test('all sitemap demo positions survive an offline review round trip', () => {
   assert.deepEqual(loaded.filter((row) => row.checked).map(byAddress), ['m1#3']);
   assert.equal(JSON.stringify(exported).includes('"terms"'), false);
 });
+
+function pdfRecord({ method = 'local_text', page = 3, offset = 21, batch = '', hit = 7,
+  ref = 'P1', digest = '5a'.repeat(32), text = '𠮷 HF-27 correction. Wind speed 7.2 m/s.' } = {}) {
+  const key = 'a'.repeat(20);
+  const prefix = batch ? batch + '/' : '';
+  const url = 'https://example.org/july.pdf';
+  return {
+    ...item, title: url, url, id: hit, category: 'document', source: 'pdf', kind: 'pdf_excerpt',
+    task: prefix + 'pdf/' + key, page, quote: text, snippet: text, via: '',
+    locator: 'PDF page ' + page + ' · extracted characters ' + (offset + 1) + '–' + (offset + Array.from(text).length),
+    pdf: {
+      key, ref: prefix + ref, method, offset, sha256: digest, terms: ['HF-27'],
+      ordinals: { 'HF-27': [2, 2] }, context_ordinals: { 'HF-27': [2, 2] },
+    },
+    ...(batch && { batch, original_hit: 2, collection_id: collection, contribution: 'new_evidence' }),
+  };
+}
+
+test('a PDF citation preserves its input edition, offset in code points and term occurrences', () => {
+  for (const method of ['local_text', 'publisher', 'local_pdf']) {
+    const raw = pdfRecord({ method });
+    const { docs } = pack(raw);
+    assert.equal(docs.length, 1);
+    const [doc] = docs;
+    assert.equal(doc.web.kind, method === 'publisher' ? 'excerpt' : 'supplied');
+    assert.equal(doc.text, raw.quote);
+    assert.equal(core.sourceChannel(doc.web), 'pdf');
+    assert.equal(core.originalLink(doc.web), raw.url + '#page=3');
+    assert.equal(doc.web.date, undefined);
+    assert.equal(doc.web.dateKind, undefined);
+    assert.deepEqual(doc.web.pdf, {
+      ref: 'P1', hit: 7, key: raw.pdf.key, page: 3, method, offset: 21,
+      length: raw.quote.length - 1, sha256: raw.pdf.sha256,
+      terms: [{ name: 'HF-27', ordinals: [2, 2], context: [2, 2] }],
+    });
+    assert.deepEqual(combine([], { version: 1, docs }), docs);
+  }
+});
+
+test('the same PDF passage keeps all search origins and one rank per position and edition', () => {
+  const first = pdfRecord({ batch: 'R1' });
+  const next = pdfRecord({ batch: 'R2', hit: 10 });
+  const other = pdfRecord({ batch: 'R2', ref: 'P2', hit: 11, digest: 'b'.repeat(64) });
+  const anotherPage = pdfRecord({ batch: 'R2', ref: 'P3', page: 13, hit: 12 });
+  const { docs } = pack(first, next, other, anotherPage, item);
+  const files = core.pdfCatalog(docs);
+  assert.equal(files.length, 2);
+  assert.deepEqual(files.map((file) => [file.pages, file.records]), [[[3, 13], 3], [[3], 1]]);
+  assert.equal(core.selectEvidence(docs, { channel: 'pdf' }).length, 3);
+  const filters = { channel: 'pdf', edition: files[0].id, page: 3 };
+  const groups = core.selectEvidence(docs, filters);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].references.length, 2);
+  assert.equal(core.selectEvidence(docs, { ...filters, batch: 'R2' })[0].references.length, 1);
+  assert.equal(core.selectEvidence(docs, { ...filters, batch: 'R1', page: 13 }).length, 0);
+  const results = selectedSearch(docs, 'correction', filters);
+  const data = core.exportMatches('correction', results, {}, filters);
+  assert.equal(data.total, 1);
+  assert.equal(data.matches[0].sourceIds.length, 2);
+  assert.deepEqual(data.sources.map((s) => s.web.pdf.ref), ['R1/P1', 'R2/P1']);
+  assert.equal(data.filters.edition, files[0].id);
+  assert.equal(data.filters.channel, 'pdf');
+  assert.equal(data.filters.page, 3);
+});
+
+test('PDF exact addresses distinguish report batches, pages and hashes', () => {
+  const { docs } = pack(pdfRecord({ batch: 'R12', ref: 'P11', page: 2 }), pdfRecord({ page: 22 }));
+  const first = core.referenceKeys(docs[0].web);
+  assert.ok(first.includes(core.exactAddress(' R12/P11 # 2 ')));
+  assert.ok(!first.includes(core.exactAddress('R12/P11#22')));
+  assert.ok(!first.includes(core.exactAddress('P11#2')));
+  assert.ok(core.referenceKeys(docs[1].web).includes(core.exactAddress('P1#22')));
+  assert.ok(first.includes(core.exactAddress(core.editionId(docs[0].web))));
+});
+
+test('aggregate PDF summaries and old transcripts never acquire invented locators', () => {
+  const raw = pdfRecord();
+  delete raw.pdf.ordinals;
+  delete raw.pdf.context_ordinals;
+  const summary = { url: raw.url, id: raw.result_id, title: raw.title, kind: raw.kind,
+    sources: ['pdf'], snippet: raw.snippet };
+  const { docs } = pack(raw, summary);
+  assert.deepEqual(docs[0].web.pdf.terms, [{ name: 'HF-27' }]);
+  assert.equal(docs[1].web.kind, 'snippet');
+  assert.equal(docs[1].web.pdf, undefined);
+  assert.equal(core.originalLink(docs[1].web), raw.url);
+});
+
+test('invalid page receipts and inconsistent PDF quotes cannot enter a workspace', () => {
+  const raw = pdfRecord();
+  for (const change of [
+    { page: 0 }, { page: 4 }, { page: true }, { source: 'web' }, { url: raw.url + '#page=6' },
+    { url: raw.url + '?edition=1' }, { url: 'http://example.org/report.pdf' }, { pdf: null },
+    { quote: 'different' }, { quote: '' }, { category: 'web' }, { task: 'unrelated' },
+    { pdf: { ...raw.pdf, sha256: 'bad' } }, { pdf: { ...raw.pdf, method: 'inferred' } },
+    { pdf: { ...raw.pdf, ref: 'R2/P1' } }, { pdf: { ...raw.pdf, offset: -1 } },
+    { pdf: { ...raw.pdf, terms: [] } }, { pdf: { ...raw.pdf, ordinals: {} } },
+    { pdf: { ...raw.pdf, context_ordinals: { 'HF-27': [1, 3] } } },
+    { pdf: { ...raw.pdf, ordinals: { 'HF-27': [true, 2] } } },
+  ]) assert.throws(() => pack(item, { ...raw, ...change }), /line 2/);
+  const [doc] = pack(raw).docs;
+  assert.throws(() => combine([], { version: 1, docs: [{ ...doc, text: doc.text + 'x' }] }));
+  assert.throws(() => core.reviewSource(doc.web));
+});
+
+test('PDF term labels, hashes and URLs never become retrieval text', () => {
+  const raw = pdfRecord();
+  raw.pdf.terms = ['termNotInQuote'];
+  raw.pdf.ordinals = { termNotInQuote: [2, 2] };
+  raw.pdf.context_ordinals = {};
+  const docs = pack(raw).docs;
+  for (const term of ['termNotInQuote', raw.pdf.sha256, 'july']) assert.equal(selectedSearch(docs, term).total, 0);
+});
+
+function pdfSearch(docs, query) {
+  const chunks = core.selectEvidence(docs).flatMap(({ doc, references }) =>
+    core.splitPassages(doc.text, 480).map((chunk) => ({
+      ...chunk, web: doc.web, references, documentId: doc.id,
+    })),
+  );
+  return core.retrievalIndex(chunks).search(query);
+}
+
+test('PDF context can carry the value after a matched sentence without becoming a match', () => {
+  const sample = '𠮷 | HF-27. Correction to wind speed. The final reading is 7.2 m/s. Other changes.';
+  const { docs } = pack(pdfRecord({ text: sample }));
+  for (const q of ['wind speed', '"wind speed"']) {
+    const result = pdfSearch(docs, q);
+    const { passages, total, matches } = core.exportMatches(q, result, {});
+    assert.equal(total, 1);
+    assert.equal(passages.length, 1);
+    assert.equal(passages[0].text, 'Correction to wind speed.');
+    assert.deepEqual(passages[0].context.map((p) => [p.side, p.text]), [
+      ['before', '𠮷 | HF-27.'], ['after', 'The final reading is 7.2 m/s. Other changes.'],
+    ]);
+    for (const row of [passages[0], ...passages[0].context]) {
+      const { start, end } = row.sourceRange;
+      assert.equal(matches[0].text.slice(start, end), row.text);
+      assert.equal(row.pdfRange.page, 3);
+      assert.equal(Array.from(sample).slice(row.pdfRange.start - 21, row.pdfRange.end - 21).join(''), row.text);
+    }
+  }
+  const separate = '"wind speed" "7.2 m/s"';
+  assert.equal(pdfSearch(docs, separate).total, 1);
+  assert.deepEqual(core.excerpts(separate, pdfSearch(docs, separate).page()), []);
+});
+
+test('a shared PDF heading can introduce different values in two input editions', () => {
+  const sentence = 'HF-27 风速更正。';
+  const { docs } = pack(
+    pdfRecord({ text: sentence + '读数现为6.5米每秒。' }),
+    pdfRecord({ text: sentence + '读数现为7.2米每秒。', ref: 'P2', digest: '6b'.repeat(32) }),
+  );
+  const q = '风速更正';
+  const hits = pdfSearch(docs, q).page();
+  const quotations = core.excerpts(q, hits);
+  assert.equal(quotations.length, 2);
+  for (const row of quotations) {
+    assert.equal(row.sentence, sentence);
+    assert.equal(row.context.length, 1);
+    assert.equal(row.context[0].text, hits[row.rank].text.slice(sentence.length));
+  }
+});
+
+test('neighbor text never crosses a line or duplicates another selected sentence', () => {
+  const text = 'Earlier record.\nHF-27 reading. Check the station. HF-27 update.\nNext record.';
+  const { docs } = pack(pdfRecord({ text }));
+  const q = '"HF-27"';
+  const quotes = core.excerpts(q, pdfSearch(docs, q).page());
+  assert.deepEqual(quotes.map((row) => row.sentence), ['HF-27 reading.', 'HF-27 update.']);
+  assert.deepEqual(quotes.flatMap((row) => (row.context || []).map((part) => part.text)), ['Check the station.']);
+  const both = pack(pdfRecord({ text: 'HF-27 reading. HF-27 update.' })).docs;
+  assert.ok(core.excerpts(q, pdfSearch(both, q).page()).every((row) => !row.context));
+});
+
+test('physical page coordinates survive cuts after supplementary code points', () => {
+  const text = '𠮷'.repeat(90) + ' HF-27\nreading for 𠮷 station. The reading is 7.2 m/s.';
+  const [doc] = pack(pdfRecord({ text, page: 32, offset: 149 })).docs;
+  const query = '"HF-27 reading"';
+  const chunks = core.splitPassages(text, 186, 0)
+    .map((chunk) => ({ ...chunk, references: [doc], web: doc.web }));
+  const found = core.retrievalIndex(chunks).search(query);
+  const data = core.exportMatches(query, found, {});
+  assert.equal(data.matches.length, 1);
+  assert.equal(data.matches[0].endChunk, 2);
+  assert.equal(data.passages.length, 1);
+  for (const row of [...data.matches, ...data.passages, ...data.passages[0].context]) {
+    assert.equal(row.pdfRange.page, 32);
+    assert.equal(text.slice(row.sourceRange.start, row.sourceRange.end), row.text);
+    assert.equal(Array.from(text).slice(row.pdfRange.start - 149, row.pdfRange.end - 149).join(''), row.text);
+  }
+  const fake = { text, position: 0, references: [doc], web: doc.web, pdfRange: { page: 10, start: 3, end: 6 } };
+  assert.equal(core.retrievalIndex([fake]).retrieve(query)[0].pdfRange, undefined);
+});
+
+test('the distributed PDF walkthrough imports two versions and exposes both checks on page 3', () => {
+  const input = require('node:fs').readFileSync(require('node:path').join(__dirname, '../examples/pdf-passages.jsonl'), 'utf8');
+  const { docs, review } = parse(input, core);
+  assert.deepEqual([docs.length, core.selectEvidence(docs).length, review.length], [5, 4, 0]);
+  const files = core.pdfCatalog(docs);
+  assert.equal(files.length, 2);
+  assert.deepEqual(files.map((f) => f.pages), [[1, 3], [1, 3]]);
+  const result = pdfSearch(docs, 'wind speed');
+  const data = core.exportMatches('wind speed', result, {});
+  assert.equal(data.total, 2);
+  assert.equal(data.sources.length, 3);
+  const revised = data.passages.find((row) => row.text.startsWith('Correction'));
+  assert.equal(revised.context[0].text, 'The final reading is 7.2 m/s. 更正后的风速为 7.2 m/s。');
+  assert.equal(revised.pdfRange.page, 3);
+  assert.equal(data.matches[revised.rank - 1].sourceIds.length, 2);
+});
+
+test('PDF abbreviations cannot truncate a nearby reading and table columns stay separate', () => {
+  const text = 'Elsewhere 9.8 m/s\tHF-27 wind speed. Revised data. Approx. 7.2 m/s.\tOther station 5.1 m/s.';
+  const docs = pack(pdfRecord({ text })).docs;
+  const q = '"wind speed"';
+  const [quote] = core.excerpts(q, pdfSearch(docs, q).page());
+  assert.equal(quote.sentence, 'HF-27 wind speed.');
+  assert.deepEqual(quote.context.map((p) => p.text), ['Revised data. Approx. 7.2 m/s.']);
+  const cross = '"m/s HF-27"';
+  const candidates = pdfSearch(docs, cross).page();
+  assert.equal(candidates.length, 1);
+  assert.deepEqual(core.excerpts(cross, candidates), []);
+  const other = '"station"';
+  const [station] = core.excerpts(other, pdfSearch(docs, other).page());
+  assert.equal(station.sentence, 'Other station 5.1 m/s.');
+  assert.equal(station.context, undefined);
+});
+
+test('never present a cut PDF measurement as a shorter number in a citation', () => {
+  for (const value of ['173.25', '－１２．５', '−3.7e-18', '2025-07-03', '31.05%', '1,205.06', '٧٫٢']) {
+    for (const first of [true, false]) {
+      const lead = first ? 'HF-27 wind speed reached ' : 'HF-27 recorded ';
+      const tail = first ? ' in the forecast.' : ' for wind speed.';
+      for (let cut = 1; cut < value.length; cut++) {
+        const text = 'x'.repeat(179 - lead.length - cut) + ' ' + lead + value + tail;
+        const [doc] = pack(pdfRecord({ text })).docs;
+        const chunks = core.splitPassages(doc.text, 180, 0)
+          .map((chunk) => ({ ...chunk, web: doc.web, references: [doc] }));
+        const data = core.retrievalIndex(chunks);
+        for (const q of ['"wind speed"', 'wind speed']) {
+          const [row] = core.excerpts(q, data.retrieve(q));
+          assert.ok(row.sentence.includes('wind speed'));
+          const index = text.indexOf(value);
+          assert.ok(row.sourceRange.end <= index || row.sourceRange.start >= index + value.length);
+          const part = row.context.find((r) => r.text.includes(value));
+          assert.equal(part.extendsChunk, true);
+          assert.equal(text.slice(part.sourceRange.start, part.sourceRange.end), part.text);
+          assert.equal(text.slice(part.pdfRange.start - 21, part.pdfRange.end - 21), part.text);
+        }
+      }
+    }
+  }
+});
