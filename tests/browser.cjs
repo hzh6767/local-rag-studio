@@ -482,6 +482,36 @@ function exercise(width) {
   check($('#pdf-scope').value === chosen && $('#answer').textContent.includes('7.2'),
     'Reimported page resumes the same search');
   fit();
+  $('#paste-web').open = true;
+  set('#web-text', 'draft search records');
+  select('#paste-kind', 'workspace');
+  check($('#web-text').hidden && !$('#workspace-text').hidden, 'Switch from search to workspace paste');
+  set('#workspace-text', '{');
+  click('#add-web-text');
+  check($('#workspace-text').value === '{' && $('#web-status').textContent.includes('Cannot read this workspace'),
+    'Invalid workspace draft stays available');
+  const saved = { version: 1, docs: [{ id: 'note-from-disk', name: 'Archive note', text: 'A recovered igneous sample.' }] };
+  set('#workspace-text', '\uFEFF' + JSON.stringify(saved));
+  click('#add-web-text');
+  check(!$('#workspace-text').value && $('#web-status').textContent.includes('Imported 1'), 'Import pasted workspace');
+  check($('#pdf-scope').value === chosen, 'A pasted workspace retains the active PDF selection');
+  select('#paste-kind', 'review');
+  set('#review-text', JSON.stringify(saved));
+  click('#add-web-text');
+  check($('#review-text').value && $('#web-status').textContent.includes('Could not load this review list'),
+    'Reject a workspace in the review input');
+  const incoming = { ...rows[0], title: 'Check this source', kind: 'website_candidate',
+    result_id: 'Waa109876543210ab', url: 'https://example.org/archived' };
+  const leads = globalThis.parseWebSources(JSON.stringify(incoming), globalThis.RAGCore);
+  set('#review-text', JSON.stringify(globalThis.RAGCore.exportReview(leads.review)));
+  click('#add-web-text');
+  check(!$('#review-text').value && $('#web-status').textContent.includes('1 new row in'), 'Import pasted review');
+  select('#paste-kind', 'web');
+  check($('#web-text').value === 'draft search records' && !$('#web-text').hidden, 'Keep separate drafts');
+  select('#channel-scope', '');
+  ask('igneous');
+  check($('#answer').textContent.includes('Archive note'), 'Search restored records');
+  fit();
   return count;
 }
 

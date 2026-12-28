@@ -475,6 +475,29 @@
     else if (incoming.length) notice(t('Indexed ' + incoming.length + ' file(s).', '已为 ' + incoming.length + ' 个文件建立索引。'));
   }
 
+  const pasteKind = $('#paste-kind');
+  const drafts = { web: $('#web-text'), workspace: $('#workspace-text'), review: $('#review-text') };
+  function selectDraft() {
+    for (const [key, area] of Object.entries(drafts)) area.hidden = pasteKind.value !== key;
+  }
+
+  // Some engines reject even local File reads in offline mode. Keep each
+  // paste draft in its own control. Never discard a draft on a failed import.
+  function offerPaste(kind) {
+    if (!$('#view-ask').classList.contains('active')) $('[data-view="ask"]').click();
+    pasteKind.value = kind;
+    selectDraft();
+    $('#paste-web').open = true;
+    const file = { web: 'hits.jsonl / results.jsonl', review: 'local-rag-review.json',
+      workspace: 'local-rag-workspace.json' }[kind];
+    webStatus(
+      'The browser could not read this file. Paste its contents below. Expected ' + file,
+      '浏览器无法读取文件。请在下方粘贴文件内容，格式应与 ' + file + ' 一致。',
+    );
+    drafts[kind].focus();
+    $('#paste-web').scrollIntoView({ block: 'center' });
+  }
+
   async function importWeb(input) {
     webStatus('Reading search records…', '正在读取检索记录…');
     let completed = false;
@@ -528,12 +551,7 @@
       }
     } catch (error) {
       if (error.name === 'NotReadableError') {
-        webStatus(
-          'The browser could not read this file. Paste the JSONL text below to import it.',
-          '浏览器无法读取文件。请在下面粘贴 JSONL 文本导入。',
-        );
-        $('#paste-web').open = true;
-        $('#web-text').focus();
+        offerPaste('web');
       } else {
         const line = error.message?.match(/Cannot import line (\d+)/);
         const detail = line
@@ -998,7 +1016,7 @@
     $('#review-search').scrollIntoView({ block: 'center' });
   }
 
-  function setReview(rows) {
+  function setReview(rows, fromPaste = false) {
     const added = rows.length - review.rows.length;
     const empty = !review.rows.length;
     review.rows = rows;
@@ -1007,7 +1025,10 @@
     if (compact && (empty || active)) $('#review-tools').open = false;
     if (added) resetReview();
     else renderReview(review.start, true);
-    reviewMessage(added + ' new rows in the review list.', '复核清单新增 ' + added + ' 条记录。');
+    const message = [added + (added === 1 ? ' new row' : ' new rows') + ' in the review list.',
+      '复核清单新增 ' + added + ' 条记录。'];
+    reviewMessage(...message);
+    if (fromPaste) webStatus(...message);
     if (compact && active) showReviewStart();
   }
 
@@ -1039,17 +1060,10 @@
     resetReview();
   });
   $('#review-import').addEventListener('click', () => $('#review-file').click());
-  $('#review-file').addEventListener('change', async (event) => {
+  $('#review-file').addEventListener('change', (event) => {
     const file = event.target.files[0];
     event.target.value = '';
-    if (!file) return;
-    try {
-      const data = JSON.parse(await file.text());
-      setReview(core.importReview(review.rows, data));
-    } catch {
-      reviewMessage('Could not load this review list. Choose local-rag-review.json.',
-        '无法载入此清单，请选择 local-rag-review.json。');
-    }
+    if (file) importSaved(file, 'review');
   });
   $('#review-add').addEventListener('click', () => $('#web-file').click());
 
@@ -1425,27 +1439,40 @@
     downloadJSON(data, 'local-rag-workspace.json');
   }
 
-  async function importWorkspace(file) {
+  async function importSaved(input, kind) {
+    const pasted = typeof input === 'string';
+    const report = (en, zh) => {
+      if (pasted) webStatus(en, zh);
+      else if (kind === 'review') reviewMessage(en, zh);
+      else notice(t(en, zh));
+    };
     try {
-      const data = JSON.parse(await file.text());
-      const before = state.docs.length;
-      const imported = core.mergeWorkspace(state.docs, data, uuid);
-      if (!before) state.settings = imported.settings;
-      state.docs = imported.docs;
-      syncControls();
-      rebuild();
-      notice(
-        t(
-          'Imported ' + (state.docs.length - before) + ' source(s). ' +
+      const text = pasted ? input : await input.text();
+      const data = JSON.parse(text.replace(/^\uFEFF/u, ''));
+      if (kind === 'review') {
+        setReview(core.importReview(review.rows, data), pasted);
+      } else {
+        const before = state.docs.length;
+        const imported = core.mergeWorkspace(state.docs, data, uuid);
+        if (!before) state.settings = imported.settings;
+        state.docs = imported.docs;
+        syncControls();
+        rebuild();
+        const count = state.docs.length - before;
+        report(
+          'Imported ' + count + (count === 1 ? ' source. ' : ' sources. ') +
             (before ? 'Current settings retained.' : 'Workspace settings restored.'),
           '已导入 ' + (state.docs.length - before) + ' 份资料。' +
             (before ? '保留当前设置。' : '已恢复工作区设置。'),
-        ),
-      );
-    } catch {
-      notice(
-        t('Cannot read this workspace. Check the JSON format and the 500,000 character limit per source.', '无法读取工作区。请核对 JSON 格式，每份资料最多 500,000 个字符。'),
-      );
+        );
+      }
+      if (pasted) drafts[kind].value = '';
+    } catch (error) {
+      if (!pasted && error.name === 'NotReadableError') offerPaste(kind);
+      else if (kind === 'review') report('Could not load this review list. Choose local-rag-review.json.',
+        '无法载入此清单，请选择 local-rag-review.json。');
+      else report('Cannot read this workspace. Check the JSON format and the 500,000 character limit per source.',
+        '无法读取工作区。请核对 JSON 格式，每份资料最多 500,000 个字符。');
     }
   }
 
@@ -1512,7 +1539,13 @@
     $('#library-pages').scrollIntoView({ block: 'start' });
   });
   $('#import-web').addEventListener('click', () => $('#web-file').click());
-  $('#add-web-text').addEventListener('click', () => importWeb($('#web-text').value));
+  selectDraft();
+  pasteKind.addEventListener('change', selectDraft);
+  $('#add-web-text').addEventListener('click', () => {
+    const kind = pasteKind.value;
+    if (kind === 'web') importWeb(drafts.web.value);
+    else importSaved(drafts[kind].value, kind);
+  });
   $('#web-file').addEventListener('change', (event) => {
     const file = event.target.files[0];
     event.target.value = '';
@@ -1522,7 +1555,7 @@
   $('#workspace-file').addEventListener('change', (event) => {
     const file = event.target.files[0];
     event.target.value = '';
-    if (file) importWorkspace(file);
+    if (file) importSaved(file, 'workspace');
   });
   $('#file-input').addEventListener('change', (event) => {
     importSources([...event.target.files]);

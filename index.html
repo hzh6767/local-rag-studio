@@ -994,11 +994,18 @@
             <p class="small" id="web-status" role="status"></p>
             <button type="button" id="show-review" class="secondary" hidden></button>
             <details id="paste-web">
-              <summary data-zh="粘贴检索记录">Paste search records</summary>
+              <summary data-zh="粘贴检索记录或存档">Paste records or a saved file</summary>
               <div class="field">
-                <label for="web-text" data-zh="Wide Web Search 的 JSONL 记录">Wide Web Search JSONL</label>
-                <textarea id="web-text" spellcheck="false" placeholder="One JSON object per line" data-zh-placeholder="每行填写一个 JSON 对象"></textarea>
-                <button type="button" class="secondary" id="add-web-text" data-zh="导入粘贴的记录">Import pasted records</button>
+                <label for="paste-kind" data-zh="粘贴内容的格式">Paste format</label>
+                <select id="paste-kind" autocomplete="off">
+                  <option value="web" data-zh="检索记录 · JSONL">Search records · JSONL</option>
+                  <option value="workspace" data-zh="工作区 · JSON">Workspace · JSON</option>
+                  <option value="review" data-zh="复核清单 · JSON">Review list · JSON</option>
+                </select>
+                <textarea id="web-text" spellcheck="false" autocomplete="off" aria-label="Wide Web Search JSONL" data-zh-aria-label="Wide Web Search 的 JSONL 记录" placeholder="One JSON object per line" data-zh-placeholder="每行填写一个 JSON 对象"></textarea>
+                <textarea id="workspace-text" spellcheck="false" autocomplete="off" aria-label="Workspace JSON" data-zh-aria-label="工作区 JSON" placeholder="local-rag-workspace.json" hidden></textarea>
+                <textarea id="review-text" spellcheck="false" autocomplete="off" aria-label="Review list JSON" data-zh-aria-label="复核清单 JSON" placeholder="local-rag-review.json" hidden></textarea>
+                <button type="button" class="secondary" id="add-web-text" data-zh="导入粘贴的内容">Import pasted content</button>
               </div>
             </details>
             <button class="jump secondary" type="button" data-jump="query" data-zh="前往搜索框">Go to search</button>
