@@ -21,7 +21,7 @@ function parseWebSources(input, core) {
       if (row.metadata_only !== undefined && typeof row.metadata_only !== 'boolean')
         throw new Error();
       const reason = row.kind === 'website_candidate' ? 'directory'
-        : row.kind === 'outbound_link' || row.match_type === 'link_only' || row.headline ? 'link'
+        : row.kind === 'outbound_link' || row.match_type === 'link_only' || row.headline || row.sitemap ? 'link'
         : row.metadata_only || row.feed?.field === 'title' ? 'metadata' : '';
       const aggregate = !row.result_id && Array.isArray(row.sources);
       if (aggregate && row.sources.some((item) => typeof item !== 'string')) throw new Error();
@@ -67,6 +67,12 @@ function parseWebSources(input, core) {
       }
       if (row.headline !== undefined) {
         source.headline = { ...row.headline, status: row.headline.read_status, url: row.via };
+      }
+      if (row.sitemap !== undefined) {
+        source.sitemap = {
+          ...row.sitemap, status: row.sitemap.read_status, url: row.via,
+          newsPublished: row.sitemap.news_published,
+        };
       }
       if (!aggregate && ['window', 'window_id', 'window_change', 'window_match']
         .some((key) => Object.hasOwn(row, key))) {

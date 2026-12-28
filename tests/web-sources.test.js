@@ -553,3 +553,76 @@ test('the publisher demo separates five excerpts or summaries from seven review 
   assert.equal(lead.line, 9);
   assert.equal(batch.docs.filter((d) => d.web.resultId === lead.source.resultId).length, 3);
 });
+
+const sitemap = {
+  id: 'M1', ref: 'M1', entry: 10, field: 'news_title', sha256: collection,
+  change: 'additional', read_status: 'pending', terms: ['private search'],
+  lastmod: '2026-01-21 10:04:48', lastmod_local: true,
+  news_published: '2025-03-18T07:30:00+08:00',
+};
+const listed = {
+  ...item, kind: 'outbound_link', via: 'https://example.org/archive.xml', sitemap,
+  url: 'https://example.org/part', source: 'publisher/sitemap', snippet: '', quote: '',
+  published: '2025-03-18', date_kind: 'published',
+};
+
+test('keep exact sitemap addresses, verification status and separate publisher dates', () => {
+  const mixed = collected('R3', 'new_url', {
+    ...listed, sitemap: { ...sitemap, ref: 'R3/M1', entry: 1, field: 'slug_code', read_status: 'read' },
+  });
+  const batch = pack(listed, mixed);
+  assert.equal(batch.docs.length, 0);
+  assert.equal(batch.review.length, 2);
+  const [single, combined] = batch.review.map((r) => r.source);
+  assert.deepEqual(core.referenceKeys(single), ['w1111222233334444', 'm1', 'm1#10']);
+  assert.equal(core.exactAddress('  Ｍ１  # １０ '), 'm1#10');
+  assert.equal(core.exactAddress('R3/M1#1'), 'r3/m1#1');
+  assert.ok(!core.referenceKeys(single).includes('m1#1'));
+  assert.ok(core.referenceKeys(combined).includes('r3/m1#1'));
+  assert.equal(combined.sitemap.field, 'slug_code');
+  assert.equal(combined.sitemap.status, 'read');
+  assert.equal(single.sitemap.lastmod, sitemap.lastmod);
+  assert.equal(single.sitemap.newsPublished, sitemap.news_published);
+  assert.equal(single.sitemap.url, listed.via);
+  assert.equal(single.sitemap.sha256, collection);
+  assert.equal(single.date, '2025-03-18');
+  assert.equal(single.dateKind, 'published');
+  assert.equal(JSON.stringify(batch).includes('private search'), false);
+  const list = core.exportReview(batch.review);
+  assert.deepEqual(core.importReview([], JSON.parse(JSON.stringify(list))), list.records);
+  assert.throws(() => core.normalizeWeb({ ...single, kind: 'snippet' }));
+});
+
+test('a sitemap label never supplies article text or an inferred publication date', () => {
+  const row = {
+    ...listed, kind: 'search_result', snippet: 'label in wrong field', quote: 'only a link',
+    sitemap: { ...sitemap, field: 'slug', news_published: undefined },
+    published: '2026-01-21', date_kind: 'updated',
+  };
+  const batch = pack(row);
+  assert.equal(batch.docs.length, 0);
+  assert.equal(batch.review[0].reason, 'link');
+  assert.equal(batch.review[0].source.date, undefined);
+  assert.equal(batch.review[0].source.dateKind, undefined);
+  assert.equal(batch.review[0].source.sitemap.lastmod, '2026-01-21 10:04:48');
+  const aggregate = { ...row, id: item.result_id, result_id: undefined, sources: ['publisher/sitemap'] };
+  assert.equal(pack(aggregate).review[0].source.sitemap.entry, 10);
+});
+
+test('reject broken sitemap positions, batches, timestamps and conflicts atomically', () => {
+  for (const patch of [
+    { id: 'H1', ref: 'H1' }, { ref: 'M2' }, { entry: 0 }, { entry: 1.5 }, { field: 'quote' },
+    { read_status: 'verified' }, { sha256: 'unknown' }, { lastmod: '2025-02-29' },
+    { lastmod: '2026-03-01 24:19:45' }, { news_published: '2024-02-29T12:00+25:00' },
+    { news_published: '2020-01-01T12:12:99Z' }, { news_published: 123 },
+  ]) assert.throws(() => pack(item, { ...listed, sitemap: { ...sitemap, ...patch } }), /line 2/);
+  assert.throws(() => pack({ ...listed, via: 'file:///test.xml' }), /line 1/);
+  assert.throws(() => pack({ ...listed, feed }), /line 1/);
+  assert.throws(() => pack({ ...listed, headline }), /line 1/);
+  assert.throws(() => pack(collected('R3', 'repeat', {
+    ...listed, sitemap: { ...sitemap, ref: 'R2/M1' },
+  })), /line 1/);
+  for (const lastmod of ['2024-02-29', '2026-03-01 04:33', '2024-12-01T00:30:20.123456789Z']) {
+    assert.equal(pack({ ...listed, sitemap: { ...sitemap, lastmod } }).review[0].source.sitemap.lastmod, lastmod);
+  }
+});

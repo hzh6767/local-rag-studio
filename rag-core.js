@@ -853,9 +853,10 @@ function sourceURL(value) {
 }
 
 function entryAddress(row, type, origin) {
-  const pattern = type === 'feed' ? /^F[1-9]\d{0,12}$/u : /^H[1-9]\d{0,12}$/u;
+  const pattern = type === 'feed' ? /^F[1-9]\d{0,12}$/u
+    : type === 'sitemap' ? /^M[1-9]\d{0,12}$/u : /^H[1-9]\d{0,12}$/u;
   if (!row || typeof row.id !== 'string' || !pattern.test(row.id) ||
-    typeof row.ref !== 'string' || !/^(?:R[1-9]\d{0,12}\/)?[FH][1-9]\d{0,12}$/u.test(row.ref) ||
+    typeof row.ref !== 'string' || !/^(?:R[1-9]\d{0,12}\/)?[FHM][1-9]\d{0,12}$/u.test(row.ref) ||
     row.ref.split('/').pop() !== row.id || (origin && row.ref !== origin.batch + '/' + row.id) ||
     !Number.isSafeInteger(row.entry) || row.entry < 1 ||
     typeof row.sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(row.sha256))
@@ -885,15 +886,34 @@ function feedAddress(row, origin) {
   return feed;
 }
 
-function headlineAddress(row, origin) {
-  const headline = entryAddress(row, 'headline', origin);
+// A publisher can supply an exact date, a local clock time or a timestamp.
+// Preserve its spelling and avoid assigning a timezone the file did not give.
+function sitemapTime(value) {
+  const date = typeof value === 'string' && value.length <= 40 &&
+    /^(\d{4}-\d\d-\d\d)(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?)?$/u.exec(value);
+  if (!date || date[1].startsWith('0000')) throw new Error('Invalid sitemap timestamp');
+  const calendar = new Date(date[1] + 'T00:00:00Z');
+  if (!Number.isFinite(calendar.valueOf()) || calendar.toISOString().slice(0, 10) !== date[1])
+    throw new Error('Invalid sitemap date');
+  return value;
+}
+
+function listAddress(row, origin, type) {
+  const item = entryAddress(row, type, origin);
   const states = ['read', 'shared_page', 'pending', 'deferred', 'other_terms', 'no_matching_text', 'error'];
-  if (!['caption', 'title', 'aria', 'alt'].includes(row.field) ||
-    !['known', 'additional'].includes(row.change) || !states.includes(row.status))
-    throw new Error('Invalid publisher list entry');
-  headline.status = row.status;
-  if (row.url !== undefined && row.url !== '') headline.url = sourceURL(row.url);
-  return headline;
+  const fields = type === 'sitemap'
+    ? ['news_title', 'news_keywords', 'video_title', 'image_title', 'image_caption', 'path', 'slug', 'slug_code']
+    : ['caption', 'title', 'aria', 'alt'];
+  if (!fields.includes(row.field) || !['known', 'additional'].includes(row.change) ||
+    !states.includes(row.status)) throw new Error('Invalid publisher list entry');
+  item.status = row.status;
+  if (row.url !== undefined && row.url !== '') item.url = sourceURL(row.url);
+  if (type === 'sitemap') {
+    if (item.entry > 50000) throw new Error('Invalid sitemap position');
+    if (row.lastmod !== undefined) item.lastmod = sitemapTime(row.lastmod);
+    if (row.newsPublished !== undefined) item.newsPublished = sitemapTime(row.newsPublished);
+  }
+  return item;
 }
 
 function windowAddress(row) {
@@ -951,10 +971,21 @@ function normalizeReference(web, kind) {
   }
   if (web.feed !== undefined) clean.feed = feedAddress(web.feed, clean.origin || clean.unidentified);
   if (web.window !== undefined) clean.window = windowAddress(web.window);
-  if (web.headline !== undefined) clean.headline = headlineAddress(web.headline, clean.origin || clean.unidentified);
-  if ([clean.feed, clean.window, clean.headline].filter(Boolean).length > 1)
+  if (web.headline !== undefined)
+    clean.headline = listAddress(web.headline, clean.origin || clean.unidentified, 'headline');
+  if (web.sitemap !== undefined) {
+    clean.sitemap = listAddress(web.sitemap, clean.origin || clean.unidentified, 'sitemap');
+    // Only a news publication tag supplies a publication date. Never promote lastmod.
+    delete clean.date;
+    delete clean.dateKind;
+    if (clean.sitemap.newsPublished) {
+      clean.date = clean.sitemap.newsPublished.slice(0, 10);
+      clean.dateKind = 'published';
+    }
+  }
+  if ([clean.feed, clean.window, clean.headline, clean.sitemap].filter(Boolean).length > 1)
     throw new Error('Ambiguous discovery channel');
-  if (kind && (clean.headline || clean.feed?.field === 'title'))
+  if (kind && (clean.headline || clean.sitemap || clean.feed?.field === 'title'))
     throw new Error('Navigation entries cannot supply evidence');
   return clean;
 }
@@ -1008,7 +1039,7 @@ function referenceKeys(source) {
   const keys = [source.resultId];
   const origin = source.origin || source.unidentified;
   if (origin) keys.push(origin.batch, origin.batch + '#' + origin.originalHit);
-  const item = source.feed || source.headline;
+  const item = source.feed || source.headline || source.sitemap;
   if (item) keys.push(item.ref, item.ref + '#' + item.entry);
   if (source.window?.id) keys.push(source.window.id);
   return keys.map((key) => key.toLowerCase());
@@ -1017,7 +1048,7 @@ function referenceKeys(source) {
 // An address lookup must not fall through to a substring in a title.
 function exactAddress(text) {
   const value = text.normalize('NFKC').toLowerCase().trim().replace(/\s*#\s*/u, '#');
-  return /^(?:w[0-9a-f]{16}|d[1-9]\d*|(?:r[1-9]\d*\/)?[fh][1-9]\d*(?:#[1-9]\d*)?|r[1-9]\d*(?:#[1-9]\d*)?)$/u.test(value)
+  return /^(?:w[0-9a-f]{16}|d[1-9]\d*|(?:r[1-9]\d*\/)?[fhm][1-9]\d*(?:#[1-9]\d*)?|r[1-9]\d*(?:#[1-9]\d*)?)$/u.test(value)
     ? value : '';
 }
 
