@@ -1,12 +1,12 @@
 # Local RAG Studio
 
-[中文使用说明](docs/zh.md) · [Download 1.3.0](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.3.0/dist/Local-RAG-Studio-1.3.0.zip) · [Checksums](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.3.0/dist/SHA256SUMS.txt) · [Release notes](docs/releases/v1.3.0.md) · [Retrieval benchmark](docs/retrieval.md)
+[中文使用说明](docs/zh.md) · [Download 1.4.0](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.4.0/dist/Local-RAG-Studio-1.4.0.zip) · [Checksums](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.4.0/dist/SHA256SUMS.txt) · [Release notes](docs/releases/v1.4.0.md) · [Retrieval benchmark](docs/retrieval.md)
 
 Search documents and compare evidence from several web searches in your browser. Each citation links to the original text and its chunk numbers. The app uses a local text index and quotes matching sentences. It needs no account, API key, remote model or server.
 
 ## Try it offline
 
-1. Download the [standalone ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.3.0/dist/Local-RAG-Studio-1.3.0.zip), extract it and open `Local-RAG-Studio.html`. The interface follows your browser language. Select **中文** or **English** to change it.
+1. Download the [standalone ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.4.0/dist/Local-RAG-Studio-1.4.0.zip), extract it and open `Local-RAG-Studio.html`. The interface follows your browser language. Select **中文** or **English** to change it.
 2. Choose **Import web evidence** and select [examples/hits.jsonl](examples/hits.jsonl). The fictional station in this file appears in two search rounds. You should see nine sources and eight distinct entries used for ranking in an empty library.
 3. In **Source overview**, select **Additional evidence** under R2. Search for `"7.2 m/s"`. Select the citation to see the sentence highlighted in the original record `R2 #1`.
 4. Choose **Compare all 3 records for this URL in the library** to see the earlier `6.5 m/s` reading and the revised text. In a real search the same page may return different snippets for different queries. Check the publisher before concluding the page changed.
@@ -15,7 +15,7 @@ You can also open `index.html` with the four source scripts beside it. For a loc
 
 ## Review a web search
 
-[Wide Web Search 1.4](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.4.0) writes `hits.jsonl` for each search and can combine saved reports. Here is how to recreate the sample with its standalone Python program. The demo and combine commands make no network requests.
+[Wide Web Search 1.7](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.7.0) writes `hits.jsonl` for each search and can combine saved reports. Here is how to recreate the sample with its standalone Python program. The demo and combine commands make no network requests.
 
 ~~~sh
 python wide-web-search.pyz demo --discovery --out research/first
@@ -31,6 +31,15 @@ Use **Import web evidence** with `research/both/hits.jsonl`. If the browser cann
 - **Report and search round** selects a combined collection or one of its inputs. R1 and R2 follow input order. **Compared with earlier rounds** can select new URLs, new evidence at known URLs or repeats. Each selected record must meet all active filters. The importer groups web passages with identical text, title and source metadata for ranking and keeps each matching observation for citation.
 - **Document Library** accepts a title, host, full result ID, report identifier, round or exact address such as `R2 #1`. Round numbers can recur across reports. Check the report ID in each entry. **Open source** visits the recorded URL in a new tab. Source labels and dates come from the import file.
 - **Export matches** saves `local-rag-matches.json`. It includes the submitted question, settings, filters, all ranked chunks, first-page passages and matching source metadata. Each `passages[].rank` maps to a one-based `matches[].rank`. Each `matches[].sourceIds` entry links to a record in `sources`. An edited question takes effect after you search again. Choose **Export JSON** for a file you can restore.
+
+### Follow a correction and review links
+
+1. In an empty workspace, import [examples/discovery.jsonl](examples/discovery.jsonl). The 12 fictional records supply five searchable snippets and seven rows for **Link review**. You can recreate the file with `python wide-web-search.pyz demo --headlines --out research/publisher`.
+2. Set **Discovery channel** to **Feeds**. Search for `"7.2 m/s"`. The citation points to `F1#2`. Enter `F1#1` in the library to find the earlier reading. A feed snippet can be a short preview. A saved passage does not establish what appears on an article page.
+3. Open **Link review** and enter `H1#2`. **Compare indexed text** opens the three existing records with that result ID in the library. Use the page status filter to distinguish a saved excerpt from an unread link or another anchor on a shared page. A checked box is your personal progress marker.
+4. **Save all filtered rows** writes all matching pages to `local-rag-review.json`. Reset the filters first for the whole list. Choose **Import and manage links → Load review list** to resume. Identical positions keep their checkmarks. These records stay out of search, citations, automatic storage and workspace exports. Closing or reloading the tab discards unsaved progress.
+
+A record from a combined report can use `R3/F1#2` or `R3/H1#2`. The complete address is matched exactly. **Date windows** such as `D6` name provider searches. A submission date can differ from a publication date. A window comparison and a search-round comparison can classify the same result differently. Older files without a report ID keep their original positions separately when all rows form a multi-round file. They do not affect report counts. Keep the search report to resolve these labels.
 
 ## Restore or merge a workspace
 
@@ -50,12 +59,13 @@ If two edits conflict, a saved workspace disappears or a save cannot be parsed, 
 
 Search with a word, a question or a phrase like `"privacy notice"`. Quoted phrases can span chunk boundaries in one document, even with zero overlap. The search folds case, compatible Unicode forms and whitespace. Use a full ISO date such as `2024-06-25` or a number such as `1935.3` alone to match it as a whole. For example, a cut inside `1935.32` cannot turn it into a hit for `1935.3`.
 
-- A citation like `#2–3` spans chunks 2 and 3. **Inspect in library** shows one continuous passage without repeating the overlap. **Next** moves past the range. In exported matches, `chunk` is the first chunk and optional `endChunk` is the last, both numbered from one. The text comes from the imported document after normalizing line endings and trimming line-end spaces and tabs.
-- For several quoted phrases, one chunk can contain them all. A match that needs a range must fit within one chunk length of normalized text, extended if necessary to the length of the quoted terms with spaces. No range crosses a document or a missing chunk. An automatic excerpt must contain the phrases in one sentence. A single quoted phrase can itself cross a line or sentence break. Check the [worked example](docs/releases/v1.3.0.md) to try it.
+- A citation like `#2–3` spans chunks 2 and 3. **Inspect in library** shows one continuous passage without repeating the overlap. **Next** moves past the range. In exported matches, `chunk` is the first chunk and optional `endChunk` is the last, both numbered from one. Search retains the original internal whitespace. For example, an unquoted search finds `astronomy` across a cut and ignores a fragment such as `API` at a cut inside `APIary`.
+- For both `passages` and `matches`, `sourceRange` points into the **saved source text**. Use `doc.text.slice(start, end)` in JavaScript. These zero-based UTF-16 offsets exclude the end and preserve CRLF. For a web snippet they refer to the imported snippet. A separate `web.feed.start` and `length` locate a preview in the publisher's parsed field and count Unicode code points. These positions can differ for emoji and supplementary characters.
+- For several quoted phrases, one chunk can contain them all. A match that needs a range must fit within one chunk length of normalized text, extended if necessary to the length of the quoted terms with spaces. No range crosses a document or a missing chunk. An automatic excerpt must contain the phrases in one sentence. A single quoted phrase can itself cross a line or sentence break. Check the [worked example](docs/releases/v1.4.0.md) to try it.
 - **Chunks per page** sets the number of top chunks used to extract up to four passages. All matching chunks remain accessible through **Next** and **Previous**. A citation always returns to its source on the first page.
-- **Term coverage weight** balances coverage of the query terms against TF-IDF cosine similarity. Both scores use an inverted index. Rare terms carry more weight, and repeating a word does not increase coverage. The score indicates text similarity. It cannot establish that the source is true.
+- **Term coverage weight** balances coverage of the query terms against TF-IDF cosine similarity. Both scores use an inverted index. Rare terms carry more weight, and repeating a word does not increase coverage. Adjacent content words affect cosine similarity. A high score indicates text similarity. It cannot establish that the source is true.
 - **Passages** require enough matching text in the sentence and its context. Partial matches can appear in the evidence list even if the answer panel stays empty. Short Chinese searches use individual characters. Longer ones prioritize adjacent pairs and ignore common question words.
-- **Evaluation** runs three example queries. For a larger comparison, see the [10,616-question retrieval benchmark](docs/retrieval.md).
+- **Evaluation** runs three example queries. For a larger comparison, see the [paired retrieval benchmarks on 27,343 questions](docs/retrieval.md).
 
 This engine runs without an embedding service or a language model. It can miss paraphrases and text that uses different vocabulary. The original 24-dimensional vector helpers remain available to library callers. The browser passes the result of `splitPassages(text, chunkSize, overlap)` to `retrievalIndex(chunks)` for interactive search and evaluation. Add metadata with object spread to keep the offsets. Plain `{ text }` records, including JSON copies, are searched independently. The older `splitText` function still returns strings.
 

@@ -26,6 +26,7 @@ def build() -> None:
         "docs/retrieval.md",
         f"docs/releases/v{version}.md",
         "examples/hits.jsonl",
+        "examples/discovery.jsonl",
     ):
         # Keep the allowlist explicit. No other files from dist or the user's
         # directories may enter the archive, even on subsequent builds.
