@@ -285,12 +285,11 @@
     index.clear();
     const { chunkSize, overlap } = state.settings;
     for (const doc of state.docs) {
-      const chunks = core.splitText(doc.text, chunkSize, overlap).map((text, position) => ({
+      const chunks = core.splitPassages(doc.text, chunkSize, overlap).map((chunk) => ({
+        ...chunk,
         documentId: doc.id,
         name: doc.name,
         web: doc.web,
-        position,
-        text,
       }));
       index.set(doc.id, chunks);
     }
@@ -483,6 +482,10 @@
     );
   }
 
+  function chunkLabel(start, end = start) {
+    return String(start + 1) + (end === start ? '' : '–' + (end + 1));
+  }
+
   function chunkViewer(id, chunks, openedAt) {
     const details = element('details');
     const summary = element('summary', t('Inspect chunks', '查看片段'));
@@ -490,32 +493,34 @@
     const counter = element('span');
     const controls = element('div', undefined, 'chunk-pages');
     let page = 0;
+    let through = 0;
     const previous = action(t('Previous', '上一段'), () => show(page - 1));
-    const next = action(t('Next', '下一段'), () => show(page + 1));
-    function show(i) {
+    const next = action(t('Next', '下一段'), () => show(through + 1));
+    function show(i, end = i) {
       page = i;
-      counter.textContent = page + 1 + t(' of ', ' / ') + chunks.length;
+      through = end;
+      counter.textContent = chunkLabel(page, through) + t(' of ', ' / ') + chunks.length;
       previous.disabled = page === 0;
-      next.disabled = page === chunks.length - 1;
-      content.textContent = chunks[page].text;
+      next.disabled = through === chunks.length - 1;
+      content.textContent = core.passageText(chunks[page], through);
     }
     details.addEventListener('toggle', () => {
-      if (details.open) show(page);
+      if (details.open) show(page, through);
       else content.textContent = '';
     });
-    function inspect(position) {
+    function inspect(position, endPosition) {
       $('#filter-docs').value = '';
       filterDocs();
       $('[data-view="library"]').click();
       details.open = true;
-      show(position);
+      show(position, endPosition);
       summary.focus();
       summary.scrollIntoView({ block: 'center' });
     }
-    inspections.set(id, { inspect, current: () => details.open ? page : undefined });
+    inspections.set(id, { inspect, current: () => details.open ? [page, through] : undefined });
     if (openedAt !== undefined) {
       details.open = true;
-      show(openedAt);
+      show(...openedAt);
     }
     controls.append(previous, counter, next);
     details.append(summary, content, controls);
@@ -621,10 +626,12 @@
       next.disabled = start + hits.length >= results.total;
       $('#evidence-pages').hidden = results.total <= size;
       const range = start + 1 + '–' + (start + hits.length);
+      const unit = results.hasRanges ? 'passage' : 'chunk';
       $('#match-count').textContent = results.total
         ? t(
-          range + ' of ' + results.total + (results.total === 1 ? ' matching chunk' : ' matching chunks'),
-          '第 ' + range + ' 个片段，共匹配 ' + results.total + ' 个',
+          range + ' of ' + results.total + ' matching ' + unit + (results.total === 1 ? '' : 's'),
+          '第 ' + range + (results.hasRanges ? ' 条结果，共匹配 ' : ' 个片段，共匹配 ') +
+            results.total + (results.hasRanges ? ' 条' : ' 个'),
         )
         : t('0 matching chunks', '没有匹配的片段');
       box.replaceChildren();
@@ -637,7 +644,7 @@
         article.tabIndex = -1;
         const header = element('header');
         header.append(
-          element('strong', '[' + (rank + 1) + '] ' + hit.name + t(' · chunk ', ' · 片段 ') + (hit.position + 1)),
+          element('strong', '[' + (rank + 1) + '] ' + hit.name + t(' · chunk ', ' · 片段 ') + chunkLabel(hit.position, hit.endPosition)),
           element('span', t('Score ', '得分 ') + hit.score.toFixed(3)),
         );
         const scores = element(
@@ -650,7 +657,7 @@
         );
         const context = action(
           t('Inspect in library', '在文档库查看'),
-          () => inspections.get(hit.documentId)?.inspect(hit.position),
+          () => inspections.get(hit.documentId)?.inspect(hit.position, hit.endPosition),
           'context',
         );
         article.append(
@@ -770,7 +777,7 @@
         p.append(element('span', labels[source.web.kind] + origin + ' · ', 'source-kind'));
       }
       p.append(sentence + ' ');
-      const label = '[' + (rank + 1) + '] ' + source.name + '#' + (source.position + 1);
+      const label = '[' + (rank + 1) + '] ' + source.name + '#' + chunkLabel(source.position, source.endPosition);
       const citation = action(label, () => focus(rank, sentence), 'citation');
       citation.setAttribute('aria-label', label + ' · ' + sentence.slice(0, 80));
       p.append(citation);

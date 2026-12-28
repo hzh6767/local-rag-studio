@@ -171,6 +171,32 @@ function exercise(width) {
   ask('privacy');
   check($('#answer').textContent.includes('local-rag-guide.md'), 'Local citations still work');
   fit();
+  set('#chunk-size', 180);
+  set('#overlap', 0);
+  const note = 'e'.repeat(173) + ' lunar station. ' + 'f'.repeat(167) + ' APIary.';
+  set('#paste', note);
+  click('#add-note');
+  ask('"lunar station"');
+  check($('#match-count').textContent === '1–1 of 1 matching passage', 'One continuous result');
+  check($('.hit strong').textContent.endsWith('chunk 1–2'), 'Evidence has a range');
+  check($('.citation').textContent.endsWith('#1–2'), 'Cite both chunks');
+  click('.citation');
+  check($('mark[aria-current]').textContent.includes('lunar station.'), 'Highlight the original phrase');
+  click('.context');
+  const view = 'details[open] .chunk-view';
+  check($(view).textContent === note.slice(0, 360), 'Inspect both chunks in context');
+  check($('details[open] .chunk-pages span').textContent === '1–2 of 3', 'Library has a range');
+  click('#language');
+  check($(view).textContent === note.slice(0, 360), 'Keep the range when changing language');
+  check($('details[open] .chunk-pages span').textContent === '1–2 / 3', 'Translate the range');
+  click('details[open] .chunk-pages button:last-child');
+  check($(view).textContent === 'ary.', 'Skip past both inspected chunks');
+  click('#language');
+  click('[data-view="ask"]');
+  ask('"API"');
+  check($('#match-count').textContent === '1–1 of 1 matching chunk' &&
+    $('.hit strong').textContent.includes('local-rag-guide.md'), 'Only the sample has a whole word API');
+  fit();
   return count;
 }
 
