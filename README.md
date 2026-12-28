@@ -1,12 +1,12 @@
 # Local RAG Studio
 
-[中文使用说明](docs/zh.md) · [Download 1.4.0](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.4.0/dist/Local-RAG-Studio-1.4.0.zip) · [Checksums](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.4.0/dist/SHA256SUMS.txt) · [Release notes](docs/releases/v1.4.0.md) · [Retrieval benchmark](docs/retrieval.md)
+[中文使用说明](docs/zh.md) · [Download 1.5.0](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.5.0/dist/Local-RAG-Studio-1.5.0.zip) · [Checksums](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.5.0/dist/SHA256SUMS.txt) · [Release notes](docs/releases/v1.5.0.md) · [Retrieval benchmark](docs/retrieval.md)
 
 Search documents and compare evidence from several web searches in your browser. Each citation links to the original text and its chunk numbers. The app uses a local text index and quotes matching sentences. It needs no account, API key, remote model or server.
 
 ## Try it offline
 
-1. Download the [standalone ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.4.0/dist/Local-RAG-Studio-1.4.0.zip), extract it and open `Local-RAG-Studio.html`. The interface follows your browser language. Select **中文** or **English** to change it.
+1. Download the [standalone ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.5.0/dist/Local-RAG-Studio-1.5.0.zip), extract it and open `Local-RAG-Studio.html`. The interface follows your browser language. Select **中文** or **English** to change it.
 2. Choose **Import web evidence** and select [examples/hits.jsonl](examples/hits.jsonl). The fictional station in this file appears in two search rounds. You should see nine sources and eight distinct entries used for ranking in an empty library.
 3. In **Source overview**, select **Additional evidence** under R2. Search for `"7.2 m/s"`. Select the citation to see the sentence highlighted in the original record `R2 #1`.
 4. Choose **Compare all 3 records for this URL in the library** to see the earlier `6.5 m/s` reading and the revised text. In a real search the same page may return different snippets for different queries. Check the publisher before concluding the page changed.
@@ -15,7 +15,7 @@ You can also open `index.html` with the four source scripts beside it. For a loc
 
 ## Review a web search
 
-[Wide Web Search 1.7](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.7.0) writes `hits.jsonl` for each search and can combine saved reports. Here is how to recreate the sample with its standalone Python program. The demo and combine commands make no network requests.
+[Wide Web Search 1.8](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.8.0) writes `hits.jsonl` for each search and can combine saved reports. Here is how to recreate the sample with its standalone Python program. The demo and combine commands make no network requests.
 
 ~~~sh
 python wide-web-search.pyz demo --discovery --out research/first
@@ -41,6 +41,21 @@ Use **Import web evidence** with `research/both/hits.jsonl`. If the browser cann
 
 A record from a combined report can use `R3/F1#2` or `R3/H1#2`. The complete address is matched exactly. **Date windows** such as `D6` name provider searches. A submission date can differ from a publication date. A window comparison and a search-round comparison can classify the same result differently. Older files without a report ID keep their original positions separately when all rows form a multi-round file. They do not affect report counts. Keep the search report to resolve these labels.
 
+### Find links that still need a page excerpt
+
+Import [examples/sitemaps.jsonl](examples/sitemaps.jsonl) into an empty library. You can generate an equivalent fictional file with `python wide-web-search.pyz demo --sitemaps --out research/maps`. Of the 19 records, five provide searchable text and 14 go to **Link review**.
+
+1. In **Link review**, choose **Sitemaps**. All seven rows are **Pending** in the report. The page status records what the search tool did at collection time.
+2. Select **Snippets only** under **Local text for this result ID**. Only `M1#3` remains. **Compare indexed text** shows three snippets already in your library. None is a page excerpt.
+3. Choose **No text** for the six remaining links. **Save all filtered rows** saves that list for follow-up. A later import or removal changes local availability, while the original page status stays the same.
+4. Search for `M1#1` to see the publisher's news date and separate last modification time. A clock without a time zone stays as written. `M1#10` is a different record. A combined search can label a row `R3/M1#1`.
+
+Local availability groups text by result ID. It shows a page excerpt if one exists, otherwise a supplied excerpt, a search snippet or no text. These labels describe what is present. Open the source to check whether a passage supports a claim. The app never indexes a sitemap label as a passage.
+
+### Browse a large library
+
+The sidebar lists the first 32 sources. **Browse all** opens the full library. Search across all pages or jump to a range. **Inspect in library** clears the filter and opens the page with the cited passage. Library pages only affect browsing. **Export JSON** still includes all documents, and **Export matches** includes all matching chunks within the selected search scope.
+
 ## Restore or merge a workspace
 
 Use **Export JSON** to save your documents and retrieval settings. Choose **Import workspace** to load that export. An empty library adopts the saved settings. A library with existing documents keeps its settings and merges the incoming sources. Identical documents with the same ID are skipped. A different document with a conflicting ID gets a fresh ID. Reimporting that file skips copies that have already been assigned a new ID. If any document is empty or exceeds the source limit, the import stops before making changes.
@@ -61,7 +76,7 @@ Search with a word, a question or a phrase like `"privacy notice"`. Quoted phras
 
 - A citation like `#2–3` spans chunks 2 and 3. **Inspect in library** shows one continuous passage without repeating the overlap. **Next** moves past the range. In exported matches, `chunk` is the first chunk and optional `endChunk` is the last, both numbered from one. Search retains the original internal whitespace. For example, an unquoted search finds `astronomy` across a cut and ignores a fragment such as `API` at a cut inside `APIary`.
 - For both `passages` and `matches`, `sourceRange` points into the **saved source text**. Use `doc.text.slice(start, end)` in JavaScript. These zero-based UTF-16 offsets exclude the end and preserve CRLF. For a web snippet they refer to the imported snippet. A separate `web.feed.start` and `length` locate a preview in the publisher's parsed field and count Unicode code points. These positions can differ for emoji and supplementary characters.
-- For several quoted phrases, one chunk can contain them all. A match that needs a range must fit within one chunk length of normalized text, extended if necessary to the length of the quoted terms with spaces. No range crosses a document or a missing chunk. An automatic excerpt must contain the phrases in one sentence. A single quoted phrase can itself cross a line or sentence break. Check the [worked example](docs/releases/v1.4.0.md) to try it.
+- For several quoted phrases, one chunk can contain them all. A match that needs a range must fit within one chunk length of normalized text, extended if necessary to the length of the quoted terms with spaces. No range crosses a document or a missing chunk. An automatic excerpt must contain the phrases in one sentence. A single quoted phrase can itself cross a line or sentence break. Check the [worked example](docs/releases/v1.5.0.md) to try it.
 - **Chunks per page** sets the number of top chunks used to extract up to four passages. All matching chunks remain accessible through **Next** and **Previous**. A citation always returns to its source on the first page.
 - **Term coverage weight** balances coverage of the query terms against TF-IDF cosine similarity. Both scores use an inverted index. Rare terms carry more weight, and repeating a word does not increase coverage. Adjacent content words affect cosine similarity. A high score indicates text similarity. It cannot establish that the source is true.
 - **Passages** require enough matching text in the sentence and its context. Partial matches can appear in the evidence list even if the answer panel stays empty. Short Chinese searches use individual characters. Longer ones prioritize adjacent pairs and ignore common question words.

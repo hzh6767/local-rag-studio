@@ -1,6 +1,6 @@
 # Local RAG Studio 中文使用说明
 
-[下载 1.4.0 独立 ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.4.0/dist/Local-RAG-Studio-1.4.0.zip) · [校验值](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.4.0/dist/SHA256SUMS.txt) · [本版说明](releases/v1.4.0.md) · [多源搜索工具](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.7.0) · [检索测试](retrieval.md)
+[下载 1.5.0 独立 ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.5.0/dist/Local-RAG-Studio-1.5.0.zip) · [校验值](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.5.0/dist/SHA256SUMS.txt) · [本版说明](releases/v1.5.0.md) · [多源搜索工具](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.8.0) · [检索测试](retrieval.md)
 
 程序在浏览器中搜索文档，按相关性排列片段，从中摘出原句并注明出处。导入、索引、检索和核对记录都能离线完成。打开来源链接时会访问相应网站。
 
@@ -27,9 +27,24 @@
 
 合并报告中的位置带有轮次，如 `R3/F1#2` 或 `R3/H1#2`。分时段搜索的 `D6` 对应服务提供方的一次日期范围查询，提交日期与发布日期可能不同。时段对照与轮次对照采用的基准也可能不同。没有报告编号的早期多轮文件会保留可辨认的位置，并从报告统计中排除。
 
+## 找出缺少原文的站点地图线索
+
+在空库导入 [examples/sitemaps.jsonl](../examples/sitemaps.jsonl)。也可用 `python wide-web-search.pyz demo --sitemaps --out research/maps` 生成同类虚构记录。19 行中有 5 份可检索资料，另有 14 行进入 **线索复核**。
+
+1. 打开 **线索复核**，将 **线索类型** 设为 **站点地图**。手机上先点 **筛选**。7 条线索在原报告中都标为 **尚未读取**。
+2. 在 **本库中同编号的资料** 选择 **只有搜索摘要**，只剩 `M1#3`。点 **对照已收录的文字**，可查到同一编号的 3 份摘要，仍然缺少网页摘录。
+3. 回到 **线索复核**，选择 **暂无文字**，可列出另外 6 条。点 **导出全部筛选结果** 保存待补查清单。以后导入或移除资料，本地状态会随之变化，原报告的页面状态保持不变。
+4. 搜索 `M1#1` 可分别查看新闻发布时间与最后修改时间。原记录没写时区，界面就标注“时区未注明”。`M1#10` 属于另一条记录。合并报告中的位置带有轮次，如 `R3/M1#1`。
+
+同一个结果编号下如果有多类资料，界面优先显示网页摘录，其次是手工摘录、搜索摘要。只有标题或链接的站点地图记录不会进入问答索引。核对具体说法时，请打开摘录查看上下文。
+
+## 浏览大型文档库
+
+侧栏显示前 32 份资料。点 **查看全部** 可以翻页或直接选择编号范围。在文档库中输入关键词会查找所有页。点搜索结果中的 **在文档库查看** 会清除文档库筛选，直接定位到引文所在页。分页仅影响浏览。**导出 JSON** 会保存全部文档，**导出匹配结果** 会保存检索范围内所有匹配的片段。
+
 ## 导入自己的网页记录
 
-下载 [Wide Web Search 1.7](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.7.0) 的单文件程序，用 Python 3.10 或更新版本运行。下列两轮检索会把查询发给公开搜索服务。合并和校验在本机完成。可按安装方式将 `python` 换成 `python3` 或 `py -3`。
+下载 [Wide Web Search 1.8](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.8.0) 的单文件程序，用 Python 3.10 或更新版本运行。下列两轮检索会把查询发给公开搜索服务。合并和校验在本机完成。可按安装方式将 `python` 换成 `python3` 或 `py -3`。
 
 ~~~sh
 python wide-web-search.pyz search "嫦娥六号" --alias "Chang'e 6" --out research/first
@@ -56,7 +71,7 @@ python wide-web-search.pyz verify research/both --json
 
 - 用双引号指定短语，例如 `“月球背面”`。即使重叠长度为零，也能匹配同一份文档中跨片段的短语。单独输入 `2024-06-25` 或 `1935.3` 会匹配完整日期或数值，`1935.32` 不会因中间切开而被当成 `1935.3`。
 - 不加引号也能找到被切开的单词。例如 `APIary` 在第三个字母后被切开，搜索 `API` 不会命中这个残缺词。相邻的非汉字词项会影响余弦相似度，词序要完全一致时请使用引号。
-- 引用中的 `#2–3` 表示第 2 至第 3 段。点击 **在文档库查看** 可连读这两段，重叠文字只显示一次。点击 **下一段** 可接着读第 4 段。[试用跨段示例](releases/v1.4.0.md)。
+- 引用中的 `#2–3` 表示第 2 至第 3 段。点击 **在文档库查看** 可连读这两段，重叠文字只显示一次。点击 **下一段** 可接着读第 4 段。[试用跨段示例](releases/v1.5.0.md)。
 - 同时输入多个带引号的短语时，可以匹配同一片段内的全部短语。若需要跨段，短语间的总跨度应不超过设定的片段长度，至少允许容纳短语本身和分隔空格。计量前会统一兼容字符和连续空白。程序不会跨文档或跳过缺失片段拼接证据。
 - **每页片段数** 决定第一页用于选句的范围。自动摘录最多四句，匹配太弱时可以直接查看下方的 **相关证据**。按 **下一页** 可以继续查看匹配片段。
 - 单个引号内的短语可以跨行或跨句。多个带引号的短语分散在不同句子中时，结果会列出证据，但不会把几句话合成一句摘录。检索可能漏掉同义改写，得分只表示文字相关性。

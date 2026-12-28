@@ -626,3 +626,27 @@ test('reject broken sitemap positions, batches, timestamps and conflicts atomica
     assert.equal(pack({ ...listed, sitemap: { ...sitemap, lastmod } }).review[0].source.sitemap.lastmod, lastmod);
   }
 });
+
+test('all sitemap demo positions survive an offline review round trip', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const file = fs.readFileSync(path.join(__dirname, '../examples/sitemaps.jsonl'), 'utf8');
+  const batch = parse(file, core);
+  assert.deepEqual([batch.lines, batch.docs.length, batch.review.length], [19, 5, 14]);
+  const maps = batch.review.filter((row) => row.source.sitemap);
+  const byAddress = (item) => core.referenceKeys(item.source).at(-1);
+  const addresses = ['m1#1', 'm1#3', 'm1#4', 'm1#5', 'm1#6', 'm1#10', 'm3#1'];
+  assert.deepEqual(maps.map(byAddress), addresses);
+  assert.equal(maps[0].source.sitemap.lastmod, '2025-06-20 10:04:48');
+  assert.equal(maps[0].source.sitemap.newsPublished, '2025-06-18T14:30:00+08:00');
+  assert.ok(maps.every(({ source }) => source.sitemap.status === 'pending'));
+  const available = maps.map(({ source }) =>
+    batch.docs.filter((doc) => doc.web.resultId === source.resultId).map((doc) => doc.web.kind));
+  assert.deepEqual(available, [[], ['snippet', 'snippet', 'snippet'], [], [], [], [], []]);
+  maps[1].checked = true;
+  const exported = JSON.parse(JSON.stringify(core.exportReview(maps)));
+  const loaded = core.importReview([], exported);
+  assert.deepEqual(loaded.map(byAddress), addresses);
+  assert.deepEqual(loaded.filter((row) => row.checked).map(byAddress), ['m1#3']);
+  assert.equal(JSON.stringify(exported).includes('"terms"'), false);
+});

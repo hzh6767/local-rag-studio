@@ -24,4 +24,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
-      - run: npm run package
+      - name: Build and check the offline archive
+        run: |
+          python3 scripts/release.py
+          cd dist
+          sha256sum --check SHA256SUMS.txt
