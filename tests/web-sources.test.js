@@ -273,3 +273,66 @@ test('a shared title or result ID alone never collapses distinct evidence', () =
   assert.equal(core.selectEvidence(docs).length, changes.length + 1);
   assert.equal(core.selectEvidence([{id:'x', name:'x', text:'abc'}, {id:'y', name:'x', text:'abc'}]).length, 2);
 });
+
+function selectedSearch(docs, query, filters = {}) {
+  const chunks = core.selectEvidence(docs, filters).flatMap(({ doc, references }) =>
+    doc.text.split('\n').map((text, position) => ({ text, position, references })),
+  );
+  return core.retrievalIndex(chunks).search(query);
+}
+
+test('export every ranked page and the exact text behind each one-based citation', () => {
+  const docs = Array.from({ length: 423 }, (_, n) => ({
+    name: 'Notebook ' + n, id: String(n), text: 'Not relevant.\nStation record ' + n,
+  }));
+  const results = selectedSearch(docs, 'station');
+  const first = results.page(0, 2);
+  const data = core.exportMatches('station', results, { topK: 2 });
+  assert.equal(data.total, 423);
+  assert.equal(data.sources.length, 423);
+  assert.equal(data.matches.length, data.total);
+  assert.equal(new Set(data.matches.map((m) => m.sourceIds[0])).size, 423);
+  for (const [index, row] of data.matches.entries()) {
+    assert.equal(row.chunk, 2);
+    assert.equal(row.rank, index + 1);
+    assert.ok(row.text.endsWith(row.sourceIds[0]));
+  }
+  assert.ok(data.passages.length);
+  for (const passage of data.passages) {
+    assert.ok(first[passage.rank - 1].text.includes(passage.text));
+    assert.ok(data.matches[passage.rank - 1].text.includes(passage.text));
+  }
+  assert.equal(JSON.stringify(data).includes('Not relevant.'), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(data)), data);
+});
+
+test('a match export keeps all selected origins but excludes unrelated rows and settings', () => {
+  const docs = pack(
+    collected('R1', 'new_url'),
+    collected('R2', 'repeat'),
+    collected('R2', 'new_evidence', { snippet: 'Unrelated item.', id: 3, original_hit: 2 }),
+  ).docs;
+  const all = core.exportMatches('summary', selectedSearch(docs, 'summary'));
+  assert.equal(all.matches.length, 1);
+  assert.equal(all.matches[0].sourceIds.length, 2);
+  assert.deepEqual(all.sources.map((s) => s.web.origin.batch), ['R1', 'R2']);
+  const filters = { collection, batch: 'R2', change: 'repeat', hidden: 'ignore' };
+  const one = core.exportMatches('summary', selectedSearch(docs, 'summary', filters),
+    { privateSetting: 'ignore' }, filters);
+  assert.equal(one.filters.change, 'repeat');
+  assert.equal(one.sources.length, 1);
+  assert.equal(one.sources[0].web.origin.batch, 'R2');
+  assert.equal(one.sources[0].id, one.matches[0].sourceIds[0]);
+  assert.ok(!JSON.stringify(one).includes('ignore'));
+  assert.ok(!JSON.stringify(one).includes('Unrelated'));
+  assert.ok(!Object.hasOwn(one.sources[0], 'text'));
+});
+
+test('empty and incomplete match exports are distinguishable', () => {
+  const empty = core.exportMatches('question', selectedSearch([], 'question'));
+  assert.equal(empty.total, 0);
+  assert.deepEqual(empty.passages, []);
+  assert.deepEqual(empty.matches, []);
+  assert.deepEqual(empty.sources, []);
+  assert.throws(() => core.exportMatches('q', { total: 2, page: () => [] }), /Incomplete/);
+});

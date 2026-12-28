@@ -68,6 +68,7 @@ function exercise(width) {
     click('#add-web-text');
   }
   check($('#origin-controls').hidden, 'Initial controls are hidden');
+  check($('#export-matches').disabled, 'Nothing to export before searching');
   paste(rows);
   check($('#web-status').textContent.includes('3 rows · 3 added'), 'Imported 3 records');
   check($('#chunk-count').textContent === '2', 'Repeat is indexed once');
@@ -83,6 +84,7 @@ function exercise(width) {
   select('#change-scope', 'new_evidence');
   ask('"7.2 m/s"');
   check($('#answer').textContent.includes('R2 #1'), 'Revised passage');
+  check(!$('#export-matches').disabled, 'Matching passages can be exported');
   check($('#hits .origin-line').textContent.includes('Combined #2'), 'Combined position');
   click('.citation');
   check($('mark[aria-current]').textContent.includes('7.2 m/s'), 'Highlight cited passage');

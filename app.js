@@ -556,6 +556,18 @@
     const hits = results.page(0, state.settings.topK);
     const excerpts = core.excerpts(query, hits);
     const focus = renderHits(results, excerpts);
+    const download = $('#export-matches');
+    download.disabled = results.total === 0;
+    const settings = { ...state.settings };
+    const filters = currentScope();
+    download.onclick = () => {
+      try {
+        const output = core.exportMatches(query, results, settings, filters);
+        downloadJSON(output, 'local-rag-matches.json');
+      } catch {
+        notice('Could not export matches. Try a smaller source selection.');
+      }
+    };
     const body = $('#answer');
     body.classList.toggle('empty', !excerpts.length);
     body.replaceChildren();
@@ -611,15 +623,19 @@
     $('#eval-count').textContent = cases.length;
   }
 
-  function exportWorkspace() {
-    const data = { ...workspace(), exportedAt: new Date().toISOString() };
+  function downloadJSON(data, filename) {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = element('a');
     link.href = url;
-    link.download = 'local-rag-workspace.json';
+    link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportWorkspace() {
+    const data = { ...workspace(), exportedAt: new Date().toISOString() };
+    downloadJSON(data, 'local-rag-workspace.json');
   }
 
   async function importWorkspace(file) {

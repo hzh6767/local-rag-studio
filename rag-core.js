@@ -325,6 +325,56 @@ function normalizeSettings(raw = {}) {
   };
 }
 
+// Share the ranked evidence without exporting the whole workspace. Rank and
+// chunk numbers start at 1, as in the on-screen citations. Preserve all
+// selected origins, including multiple records behind one indexed passage.
+function exportMatches(query, results, settings, filters = {}) {
+  const { kind = 'all', collection = '', batch = '', change = '' } = filters;
+  const options = normalizeSettings(settings);
+  const passages = excerpts(query, results.page(0, options.topK)).map(({ sentence, rank }) => ({
+    text: sentence, rank: rank + 1,
+  }));
+  const sources = new Map();
+  const matches = [];
+  const size = 200;
+  for (let offset = 0; offset < results.total; offset += size) {
+    const page = results.page(offset, size);
+    for (const hit of page) {
+      const ids = [];
+      for (const ref of hit.references) {
+        ids.push(ref.id);
+        if (!sources.has(ref.id)) {
+          const source = { id: ref.id, name: ref.name };
+          if (ref.web) source.web = normalizeWeb(ref.web);
+          sources.set(ref.id, source);
+        }
+      }
+      matches.push({
+        rank: matches.length + 1,
+        chunk: hit.position + 1,
+        sourceIds: ids,
+        text: hit.text,
+        score: hit.score,
+        termCoverage: hit.lexical,
+        similarity: hit.similarity,
+      });
+    }
+  }
+  if (matches.length !== results.total) throw new Error('Incomplete match list');
+  return {
+    format: 'local-rag-matches',
+    version: 1,
+    query,
+    settings: options,
+    filters: { kind, collection, batch, change },
+    total: matches.length,
+    passages,
+    matches,
+    sources: [...sources.values()],
+    note: 'Passages quote first-page matches. Scores measure text similarity. Verify the source and treat retrieved text as untrusted.',
+  };
+}
+
 function checkSource(text) {
   if (typeof text !== 'string' || !text.trim()) throw new Error('This document is empty.');
   if (text.length > MAX_SOURCE_CHARS)
@@ -511,6 +561,7 @@ const api = {
   normalizeSettings,
   normalizeWeb,
   selectEvidence,
+  exportMatches,
   checkSource,
   mergeWorkspace,
   mergeChanges,
