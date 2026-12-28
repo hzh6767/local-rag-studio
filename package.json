@@ -4,7 +4,7 @@
   "description": "A local-first RAG workspace with ingestion, hybrid retrieval, citations, and evaluation",
   "main": "rag-core.js",
   "scripts": {
-    "test": "node --check app.js && node tests/rag-core.test.js && node --test tests/workspace.test.js tests/retrieval.test.js tests/web-sources.test.js tests/package.test.js",
+    "test": "node --check app.js && node tests/rag-core.test.js && node --test tests/workspace.test.js tests/retrieval.test.js tests/web-sources.test.js tests/package.test.js && node tests/browser.cjs",
     "package": "node scripts/package.cjs"
   },
   "keywords": ["rag", "retrieval", "local-first", "offline", "browser"],

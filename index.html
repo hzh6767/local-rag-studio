@@ -518,7 +518,50 @@
       #scope-label {
         margin-block: 8px;
       }
-      #source-scope {
+      #origin-controls:not([hidden]) {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
+        column-gap: 12px;
+        margin: 0 0 14px;
+      }
+      #origin-controls .field {
+        min-width: 0;
+        margin: 4px 0;
+        align-content: end;
+      }
+      #origin-controls p {
+        grid-column: 1 / -1;
+        margin: 6px 0 0;
+      }
+      #origin-count, .origin-line {
+        color: var(--accent);
+      }
+      .origin-line, .web-info {
+        overflow-wrap: anywhere;
+      }
+      .origin-line {
+        display: block;
+        margin-top: 4px;
+        font-size: 0.79rem;
+      }
+      .origin-list {
+        margin-top: 8px;
+      }
+      .origin-list ul {
+        padding-left: 1.3em;
+      }
+      .origin-list li + li {
+        margin-top: 6px;
+      }
+      .web-preview {
+        margin: 6px 0;
+        color: var(--ink);
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        font-size: 0.86rem;
+      }
+      #source-scope,
+      #origin-controls select {
         max-width: 100%;
         font: inherit;
       }
@@ -541,7 +584,8 @@
       .hit .small {
         margin-top: 4px;
       }
-      .context {
+      .context,
+      .compare {
         background: transparent;
         border: 0;
         padding: 8px 0 3px;
@@ -549,6 +593,10 @@
         font-size: 0.8rem;
         text-decoration: underline;
         text-underline-offset: 3px;
+      }
+      .compare {
+        display: block;
+        text-align: left;
       }
       #evidence-pages:not([hidden]) {
         display: flex;
@@ -685,7 +733,7 @@
               <input id="web-file" type="file" accept=".jsonl,application/x-ndjson" hidden />
             </div>
             <p class="small" id="web-hint">
-              Use hits.jsonl from Wide Web Search to keep individual excerpts. A results.jsonl file provides summaries only.
+              Import hits.jsonl from Wide Web Search for individual excerpts and search rounds. A results.jsonl file provides summaries only.
             </p>
             <p class="small" id="web-status" role="status"></p>
             <details id="paste-web">
@@ -710,6 +758,28 @@
                   <option value="excerpt">Page excerpts</option>
                   <option value="supplied">Supplied excerpts</option>
                 </select>
+              </div>
+              <div id="origin-controls" hidden>
+                <div class="field">
+                  <label for="round-scope">Report and search round</label>
+                  <select id="round-scope">
+                    <option value="">All reports and rounds</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="change-scope">Compared with earlier rounds</label>
+                  <select id="change-scope">
+                    <option value="">All observations</option>
+                    <option value="new_url">New URL</option>
+                    <option value="new_evidence">Additional evidence</option>
+                    <option value="repeat">Repeated evidence</option>
+                  </select>
+                </div>
+                <p id="origin-count" class="small" role="status"></p>
+                <p class="small">
+                  Rounds follow the order in each report. A new snippet can come from a different
+                  query. Check the original page before treating it as a revision.
+                </p>
               </div>
               <div class="question">
                 <input
@@ -752,7 +822,7 @@
             Inspect chunk boundaries and remove a source without losing the rest of the workspace.
           </p>
           <div class="field">
-            <label for="filter-docs">Filter by title, host or result ID</label>
+            <label for="filter-docs">Filter by title, host, result ID, report or round (e.g. R2 #1)</label>
             <input type="search" id="filter-docs" aria-controls="library-docs" />
           </div>
           <p id="library-count" class="small" role="status"></p>

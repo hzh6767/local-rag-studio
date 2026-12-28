@@ -11,9 +11,17 @@
     supplied: 'Supplied excerpt',
   };
   const scope = $('#source-scope');
+  const roundScope = $('#round-scope');
+  const changeScope = $('#change-scope');
+  const reportNames = new Map();
+  const byResult = new Map();
+  const changes = {
+    new_url: 'New URL',
+    new_evidence: 'Additional evidence',
+    repeat: 'Repeated evidence',
+  };
   const state = {
     docs: [],
-    chunks: [],
     settings: core.normalizeSettings(),
     lastQuery: '',
     hasEvaluated: false,
@@ -101,14 +109,60 @@
     if (state.hasEvaluated) runEval();
   }
 
+  function refreshOrigins() {
+    const reports = new Map();
+    byResult.clear();
+    for (const doc of state.docs) {
+      const web = doc.web;
+      if (!web) continue;
+      byResult.set(web.resultId, (byResult.get(web.resultId) || 0) + 1);
+      const origin = web.origin;
+      if (!origin) continue;
+      if (!reports.has(origin.collection)) reports.set(origin.collection, new Set());
+      reports.get(origin.collection).add(origin.batch);
+    }
+    const selected = roundScope.value;
+    roundScope.replaceChildren(new Option('All reports and rounds', ''));
+    reportNames.clear();
+    const keys = [...reports.keys()];
+    let width = 8;
+    while (new Set(keys.map((key) => key.slice(0, width))).size < keys.length) width += 4;
+    for (const [key, batches] of reports) {
+      const name = 'Report ' + key.slice(0, width);
+      reportNames.set(key, name);
+      roundScope.add(new Option(name + ' · all rounds', key));
+      const ordered = [...batches].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+      for (const batch of ordered) {
+        roundScope.add(new Option(name + ' · ' + batch, key + '/' + batch));
+      }
+    }
+    roundScope.value = selected;
+    if (roundScope.selectedIndex < 0) roundScope.value = '';
+  }
+
+  function currentScope() {
+    const [collection = '', batch = ''] = roundScope.value.split('/');
+    return { kind: scope.value, collection, batch, change: changeScope.value };
+  }
+
   function refreshIndex() {
     const webAvailable = state.docs.some((doc) => doc.web);
     $('#scope-label').hidden = !webAvailable;
     if (!webAvailable) scope.value = 'all';
-    const selected = state.chunks.filter(
-      (row) => scope.value === 'all' || (row.web?.kind || 'local') === scope.value,
-    );
+    const hide = !reportNames.size || scope.value === 'local';
+    $('#origin-controls').hidden = hide;
+    if (hide) roundScope.value = changeScope.value = '';
+    const groups = core.selectEvidence(state.docs, currentScope());
+    const selected = [];
+    let records = 0;
+    for (const { doc, references } of groups) {
+      records += references.length;
+      for (const chunk of index.get(doc.id)) selected.push({ ...chunk, references });
+    }
     library = core.retrievalIndex(selected);
+    const count = (n) => n + (n === 1 ? ' source' : ' sources');
+    $('#origin-count').textContent =
+      count(records) + ' selected · ' + count(groups.length) + ' used for ranking';
     $('#chunk-count').textContent = selected.length;
     refreshResults();
   }
@@ -126,7 +180,7 @@
       }));
       index.set(doc.id, chunks);
     }
-    state.chunks = [...index.values()].flat();
+    refreshOrigins();
     renderDocs();
     refreshIndex();
     if (save) store.save();
@@ -183,6 +237,7 @@
       if (count) {
         state.docs = imported.docs;
         scope.value = 'all';
+        roundScope.value = changeScope.value = '';
         rebuild();
       }
       output.textContent =
@@ -199,7 +254,7 @@
         batch.skipped +
         ' rows without usable text.';
       if (pasted && batch.docs.length) $('#web-text').value = '';
-      notice('Added ' + count + ' web source(s).');
+      notice('Added ' + count + (count === 1 ? ' web source.' : ' web sources.'));
     } catch (error) {
       if (error.name === 'NotReadableError') {
         output.textContent =
@@ -215,7 +270,25 @@
     }
   }
 
-  function sourceInfo(web) {
+  function positionLabel(origin) {
+    return origin.batch + ' #' + origin.originalHit;
+  }
+
+  function originLine(origin) {
+    const values = [
+      reportNames.get(origin.collection),
+      positionLabel(origin),
+      changes[origin.change],
+      'Combined #' + origin.hit,
+      origin.fetchedAt ? 'Fetched ' + origin.fetchedAt : '',
+      origin.timeMatch && origin.timeMatch !== 'any' ? 'Original date range · ' + origin.timeMatch : '',
+    ];
+    const line = element('div', values.filter(Boolean).join(' · '), 'origin-line');
+    line.title = origin.collection;
+    return line;
+  }
+
+  function sourceInfo(web, references = []) {
     const info = element('div', undefined, 'web-info');
     const domain = new URL(web.url).host;
     const link = element('a', 'Open source · ' + domain, 'source-link');
@@ -225,9 +298,35 @@
     link.rel = 'noopener noreferrer nofollow';
     link.referrerPolicy = 'no-referrer';
     const date = web.date ? (web.dateKind || 'date') + ' ' + web.date : '';
-    const parts = [web.provider, date, web.resultId, web.locator].filter(Boolean);
+    const parts = [web.provider, web.publisher, date, web.resultId, web.locator].filter(Boolean);
     info.append(element('strong', labels[web.kind], 'source-kind'), link, parts.join(' · '));
+    if (web.origin) info.append(originLine(web.origin));
+    if (references.length > 1) {
+      const details = element('details', undefined, 'origin-list');
+      details.append(element('summary', references.length + ' matching records for this passage'));
+      const list = element('ul');
+      details.addEventListener('toggle', () => {
+        if (!details.open || list.childElementCount) return;
+        for (const ref of references) {
+          const item = element('li');
+          if (ref.web.origin) item.append(originLine(ref.web.origin));
+          else item.textContent = 'Source without a search round';
+          list.append(item);
+        }
+      });
+      details.append(list);
+      info.append(details);
+    }
     return info;
+  }
+
+  function compareInLibrary(resultId) {
+    const filter = $('#filter-docs');
+    filter.value = resultId;
+    filterDocs();
+    $('[data-view="library"]').click();
+    filter.focus();
+    filter.scrollIntoView({ block: 'center' });
   }
 
   function filterDocs() {
@@ -235,7 +334,12 @@
     const rows = $$('#library-docs .doc');
     let visible = 0;
     for (const row of rows) {
-      row.hidden = !row.dataset.search.includes(term);
+      // A complete ID or row address is an exact lookup. A title containing
+      // the ID, or R2 #10, must not appear when comparing R2 #1.
+      if (/^w[0-9a-f]{16}$/u.test(term)) row.hidden = row.dataset.result !== term;
+      else if (/^r[1-9]\d*(?: #[1-9]\d*)?$/u.test(term))
+        row.hidden = ![row.dataset.batch, row.dataset.address].includes(term);
+      else row.hidden = !row.dataset.search.includes(term);
       if (!row.hidden) visible++;
     }
     $('#library-count').textContent = visible + ' of ' + rows.length + ' sources';
@@ -295,18 +399,35 @@
           ),
         );
         if (box.id === 'library-docs') {
+          if (doc.web) row.dataset.result = doc.web.resultId.toLowerCase();
+          if (doc.web?.origin) {
+            row.dataset.batch = doc.web.origin.batch.toLowerCase();
+            row.dataset.address = positionLabel(doc.web.origin).toLowerCase();
+          }
           row.dataset.search = [
             doc.name,
             doc.web?.resultId,
+            doc.web?.provider,
+            doc.web?.publisher,
+            doc.web?.origin?.collection,
+            doc.web?.origin ? positionLabel(doc.web.origin) : '',
+            doc.web?.origin ? changes[doc.web.origin.change] : '',
             doc.web ? new URL(doc.web.url).host : '',
           ]
             .join(' ')
             .normalize('NFKC')
             .toLowerCase();
-          if (doc.web) info.append(sourceInfo(doc.web));
+          if (doc.web) {
+            info.append(sourceInfo(doc.web));
+            if (doc.web.origin) {
+              const preview = doc.text.length > 300 ? doc.text.slice(0, 300) + '…' : doc.text;
+              info.append(element('p', preview, 'web-preview'));
+            }
+          }
           if (chunks.length) info.append(chunkViewer(doc.id, chunks));
         } else if (doc.web) {
-          info.append(element('span', labels[doc.web.kind] + ' · ' + new URL(doc.web.url).host));
+          const hint = doc.web.origin ? ' · ' + positionLabel(doc.web.origin) : '';
+          info.append(element('span', labels[doc.web.kind] + hint + ' · ' + new URL(doc.web.url).host));
         }
         const remove = action(
           'Remove',
@@ -390,7 +511,17 @@
           ),
           context,
         );
-        if (hit.web) article.append(sourceInfo(hit.web));
+        if (hit.web) {
+          article.append(sourceInfo(hit.web, hit.references));
+          const count = byResult.get(hit.web.resultId);
+          if (count > 1) {
+            article.append(action(
+              'Compare all ' + count + ' records for this URL in the library',
+              () => compareInLibrary(hit.web.resultId),
+              'compare',
+            ));
+          }
+        }
         box.append(article);
       });
       box.scrollTop = 0;
@@ -436,7 +567,10 @@
     for (const { sentence, rank } of excerpts) {
       const source = hits[rank];
       const p = element('p');
-      if (source.web) p.append(element('span', labels[source.web.kind] + ' · ', 'source-kind'));
+      if (source.web) {
+        const origin = source.web.origin ? ' · ' + positionLabel(source.web.origin) : '';
+        p.append(element('span', labels[source.web.kind] + origin + ' · ', 'source-kind'));
+      }
       p.append(sentence + ' ');
       const label = '[' + (rank + 1) + '] ' + source.name + '#' + (source.position + 1);
       const citation = action(label, () => focus(rank, sentence), 'citation');
@@ -549,7 +683,8 @@
     ),
   );
   $('#export-workspace').addEventListener('click', exportWorkspace);
-  scope.addEventListener('change', refreshIndex);
+  for (const selector of [scope, roundScope, changeScope])
+    selector.addEventListener('change', refreshIndex);
   $('#filter-docs').addEventListener('input', filterDocs);
   $('#import-web').addEventListener('click', () => $('#web-file').click());
   $('#add-web-text').addEventListener('click', () => importWeb($('#web-text').value));

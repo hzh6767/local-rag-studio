@@ -1,0 +1,151 @@
+'use strict';
+
+const { spawnSync } = require('node:child_process');
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+const portable = require('../scripts/package.cjs');
+
+const chrome = process.env.CHROME_BIN ||
+  (process.env.GITHUB_ACTIONS && process.platform === 'linux' ? 'google-chrome' : '');
+if (!chrome) {
+  console.log('Set CHROME_BIN to include the offline browser tests.');
+  process.exit(0);
+}
+
+// No remote requests, dependency installation or pre-existing browser profile.
+// Run the standalone build inside a frame so even 320px is the actual viewport.
+function exercise(width) {
+  let count = 0;
+  function check(ok, why) {
+    if (!ok) throw new Error(why);
+    count++;
+  }
+  const $ = (q) => {
+    const node = document.querySelector(q);
+    if (!node) throw new Error('Missing ' + q);
+    return node;
+  };
+  const click = (selector) => $(selector).click();
+  const set = (selector, value, type = 'input') => {
+    $(selector).value = value;
+    $(selector).dispatchEvent(new Event(type, { bubbles: true }));
+  };
+  const select = (selector, value) => set(selector, value, 'change');
+  const ask = (value) => {
+    set('#query', value);
+    click('#ask');
+  };
+  const fit = () => {
+    check(window.innerWidth === width, 'Frame width');
+    check(document.documentElement.scrollWidth <= width + 1, 'Horizontal scrolling');
+  };
+  fit();
+  const collection = 'a1'.repeat(32);
+  const result = 'W0123456789abcdef';
+  const base = {
+    title: 'Station',
+    kind: 'search_result',
+    source: 'manual',
+    result_id: result,
+    url: 'https://example.org/station',
+    collection_id: collection,
+    batch: 'R1',
+    contribution: 'new_url',
+    snippet: 'The wind speed was 6.5 m/s.',
+    id: 1,
+    original_hit: 1,
+  };
+  const rows = [
+    base,
+    { ...base, batch: 'R2', id: 2, contribution: 'new_evidence',
+      snippet: 'Revised wind speed was 7.2 m/s.' },
+    { ...base, batch: 'R2', id: 3, original_hit: 10, contribution: 'repeat' },
+  ];
+  function paste(items) {
+    set('#web-text', items.map((row) => JSON.stringify(row)).join('\n'));
+    click('#add-web-text');
+  }
+  check($('#origin-controls').hidden, 'Initial controls are hidden');
+  paste(rows);
+  check($('#web-status').textContent.includes('3 rows · 3 added'), 'Imported 3 records');
+  check($('#chunk-count').textContent === '2', 'Repeat is indexed once');
+  check(!$('#origin-controls').hidden, 'Origin controls are shown');
+  fit();
+  ask('6.5');
+  check($('.origin-list summary').textContent.startsWith('2 '), 'Two origins for one passage');
+  select('#round-scope', collection + '/R1');
+  select('#change-scope', 'repeat');
+  check($('#chunk-count').textContent === '0', 'Filters must match the same observation');
+  select('#round-scope', collection + '/R2');
+  check($('#answer').textContent.includes('R2 #10'), 'Repeat is traceable to its original address');
+  select('#change-scope', 'new_evidence');
+  ask('"7.2 m/s"');
+  check($('#answer').textContent.includes('R2 #1'), 'Revised passage');
+  check($('#hits .origin-line').textContent.includes('Combined #2'), 'Combined position');
+  click('.citation');
+  check($('mark[aria-current]').textContent.includes('7.2 m/s'), 'Highlight cited passage');
+  check($('#hits .source-link').href === base.url, 'Publisher URL');
+  fit();
+  click('#hits .compare');
+  check($('#library-count').textContent === '3 of 3 sources', 'Compare across all rounds');
+  check($('#filter-docs').value === result, 'Result filter in the library');
+  set('#filter-docs', 'R2 #1');
+  check($('#library-count').textContent === '1 of 3 sources', 'Exact address excludes R2 #10');
+  check($('#library-docs .doc:not([hidden])').textContent.includes('7.2'), 'Correct original');
+  fit();
+  click('[data-view="ask"]');
+  click('#hits .context');
+  check($('details[open] .chunk-view').textContent.includes('7.2 m/s'), 'Library context');
+  click('[data-view="ask"]');
+  paste(rows);
+  check($('#web-status').textContent.includes('0 added'), 'Reimport adds no duplicates');
+  check($('#round-scope').value.endsWith('/R2'), 'Keep scope after a no-op');
+  paste([{ ...base, original_hit: -1 }]);
+  check($('#web-status').textContent.includes('line 1'), 'Show a malformed address');
+  check($('#chunk-count').textContent === '1', 'No partial import');
+  click('#sample');
+  select('#source-scope', 'local');
+  check($('#origin-controls').hidden, 'Hide inapplicable filters');
+  check($('#chunk-count').textContent === '1', 'Keep local sources');
+  ask('privacy');
+  check($('#answer').textContent.includes('local-rag-guide.md'), 'Local citations still work');
+  fit();
+  return count;
+}
+
+function report(width) {
+  try {
+    const passed = exercise(width);
+    window.parent.document.body.textContent = 'Checks passed ' + passed;
+  } catch (e) {
+    window.parent.document.body.textContent = 'Check failed ' + encodeURIComponent(e.message);
+  }
+}
+
+const temp = mkdtempSync(join(tmpdir(), 'rag-browser-'));
+try {
+  const page = join(temp, 'browser.html');
+  for (const width of [320, 768, 1280]) {
+    const html = portable().replace('</body>', () =>
+      '<script>' + exercise + '\n(' + report + ')(' + width + ');</script></body>');
+    const escaped = html.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+    writeFileSync(page, '<!doctype html><meta charset="utf-8"><body><iframe width="' +
+      width + '" height="900" srcdoc="' + escaped + '"></iframe></body>');
+    const run = spawnSync(chrome, [
+      '--headless', '--no-first-run', '--disable-background-networking', '--disable-sync',
+      '--user-data-dir=' + join(temp, 'profile-' + width), '--dump-dom', pathToFileURL(page).href,
+    ], { encoding: 'utf8', timeout: 45000, maxBuffer: 8 * 1024 * 1024 });
+    if (run.error) throw run.error;
+    if (run.status !== 0) throw new Error('Chrome exited early. ' + run.stderr.slice(-800));
+    const output = run.stdout.match(/<body[^>]*>Checks passed (\d+)\s*<\/body>/);
+    if (!output) {
+      const error = run.stdout.match(/<body[^>]*>Check failed ([^<]*)<\/body>/);
+      throw new Error(error ? decodeURIComponent(error[1].trim()) : 'No browser test result');
+    }
+    console.log('Portable browser checks passed ' + output[1] + ' at ' + width + 'px');
+  }
+} finally {
+  rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
+}
