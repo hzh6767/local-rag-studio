@@ -17,13 +17,11 @@ let documents = 0;
 for (const [i, row] of data.data.entries()) {
   for (const paragraph of row.paragraphs) {
     const document = documents++;
-    for (const text of core.splitText(
-      paragraph.context,
-      parameters.chunkSize,
-      parameters.overlap,
-    )) {
-      chunks.push({ document, text });
-    }
+    const args = [paragraph.context, parameters.chunkSize, parameters.overlap];
+    const pieces = core.splitPassages
+      ? core.splitPassages(...args)
+      : core.splitText(...args).map((text) => ({ text }));
+    for (const piece of pieces) chunks.push({ document, ...piece });
     if (part === 'explore' && i % 5 !== 0) continue;
     if (part === 'held' && i % 5 === 0) continue;
     for (const q of paragraph.qas) {

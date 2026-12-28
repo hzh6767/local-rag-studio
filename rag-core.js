@@ -64,7 +64,13 @@ function cosine(a, b) {
   return a.reduce((sum, x, i) => sum + x * b[i], 0);
 }
 
+const SOURCE = Symbol('passage source');
+
 function splitText(text, chunkSize, overlap = 0) {
+  return splitPassages(text, chunkSize, overlap).map((passage) => passage.text);
+}
+
+function splitPassages(text, chunkSize, overlap = 0) {
   if (
     !Number.isSafeInteger(chunkSize) ||
     chunkSize < 1 ||
@@ -94,6 +100,7 @@ function splitText(text, chunkSize, overlap = 0) {
     return index;
   }
 
+  const source = { text: clean, chunkSize, ranges: [] };
   const parts = [];
   let start = 0;
   while (start < clean.length) {
@@ -111,7 +118,11 @@ function splitText(text, chunkSize, overlap = 0) {
       end = nextBoundary(end);
     }
     const part = clean.slice(start, end).trim();
-    if (part) parts.push(part);
+    if (part) {
+      const offset = clean.indexOf(part, start);
+      source.ranges.push({ start: offset, end: offset + part.length });
+      parts.push({ text: part, position: parts.length, [SOURCE]: source });
+    }
     if (end >= clean.length) break;
     start = nextBoundary(Math.max(start + 1, end - overlap));
   }
@@ -136,34 +147,182 @@ function focusTerms(query) {
   return pieces.length ? pieces : [...new Set(terms(query))];
 }
 
+function fold(text) {
+  return text.normalize('NFKC').toLowerCase().replace(/ς/gu, 'σ').replace(/\s+/gu, ' ');
+}
 function normalized(text) {
-  return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
+  return fold(text).trim();
 }
 function prepareQuery(query) {
   const phrases = [...query.matchAll(/"([^"]+)"|“([^”]+)”/gu)]
     .map((m) => normalized(m[1] || m[2]))
     .filter(Boolean);
-  // A query made up solely of an ISO date should match the complete date.
-  if (/^\d{4}-\d{2}-\d{2}$/u.test(query.trim())) phrases.push(query.trim());
+  // Single ISO dates and numbers must match as a whole, even at a cut.
+  const literal = normalized(query);
+  if (/^\d{4}-\d{2}-\d{2}$/u.test(literal) || numericLiteral.test(literal)) phrases.push(literal);
   const tokens = focusTerms(query);
-  return { tokens, vector: vectorFromTerms(terms(query)), phrases };
+  return { tokens, vector: vectorFromTerms(terms(query)), phrases: [...new Set(phrases)] };
+}
+
+// Use string offsets in the folded document. An index just past an astral
+// letter points at its low surrogate when moving left by one code unit.
+function previousChar(text, index) {
+  if (index <= 0) return '';
+  const last = index - 1;
+  const paired = /[\uDC00-\uDFFF]/u.test(text[last]) && /[\uD800-\uDBFF]/u.test(text[last - 1]);
+  return String.fromCodePoint(text.codePointAt(paired ? last - 1 : last));
+}
+
+function nextChar(text, index) {
+  return index >= text.length ? '' : String.fromCodePoint(text.codePointAt(index));
+}
+
+function word(ch) {
+  return /[\p{L}\p{N}\p{M}_]/u.test(ch) && !/\p{Script=Han}/u.test(ch);
+}
+
+const numericLiteral = /^\p{N}+(?:\.\p{N}+)*$/u;
+
+function findPhrase(value, phrase, from = 0, end = value.length) {
+  const left = word(nextChar(phrase, 0));
+  const right = word(previousChar(phrase, phrase.length));
+  const numeric = numericLiteral.test(phrase);
+  for (
+    let i = value.indexOf(phrase, from);
+    i >= 0 && i + phrase.length <= end;
+    i = value.indexOf(phrase, i + 1)
+  ) {
+    const j = i + phrase.length;
+    const before = previousChar(value, i);
+    const after = nextChar(value, j);
+    if ((left && word(before)) || (right && word(after))) continue;
+    if (numeric && before === '.' && /\p{N}/u.test(previousChar(value, i - 1))) continue;
+    if (numeric && after === '.' && /\p{N}/u.test(nextChar(value, j + 1))) continue;
+    return i;
+  }
+  return -1;
 }
 
 function containsPhrases(text, phrases) {
-  if (!phrases.length) return true;
   const value = normalized(text);
-  const word = (ch) => Boolean(ch && /[\p{L}\p{N}\p{M}_]/u.test(ch) && !/\p{Script=Han}/u.test(ch));
-  return phrases.every((phrase) => {
-    let index = value.indexOf(phrase);
-    while (index >= 0) {
-      const before = value[index - 1];
-      const after = value[index + phrase.length];
-      if (!(word(phrase[0]) && word(before)) && !(word(phrase[phrase.length - 1]) && word(after)))
-        return true;
-      index = value.indexOf(phrase, index + 1);
+  return phrases.every((phrase) => findPhrase(value, phrase) >= 0);
+}
+
+// Fold once per document on the first exact query. Record only chunk edges.
+// NFKC and case mapping can change string length, and adjacent pieces can
+// share a run of whitespace. Split points fall between grapheme clusters.
+function layout(source, { before = '', after = '' } = {}) {
+  if (source.layout) return source.layout;
+  const breaks = [...new Set(source.ranges.flatMap(({ start, end }) => [start, end]))];
+  breaks.sort((a, b) => a - b);
+  let previous = 0;
+  const offsets = new Map();
+  const parts = [before];
+  let length = before.length;
+  for (const boundary of breaks) {
+    let piece = fold(source.text.slice(previous, boundary));
+    if (parts[parts.length - 1].endsWith(' ') && piece.startsWith(' ')) piece = piece.slice(1);
+    if (piece) parts.push(piece);
+    length += piece.length;
+    offsets.set(boundary, length);
+    previous = boundary;
+  }
+  const ranges = source.ranges.map(({ start, end }) => ({
+    start: offsets.get(start), end: offsets.get(end),
+  }));
+  return (source.layout = { value: parts.join('') + after, ranges });
+}
+
+// Match the smallest covering windows. Their start and end advance
+// monotonically. Each occurrence is satisfied by one or more whole chunks,
+// or by the smallest range of overlapping chunks that contains it.
+function* matchRanges(view, phrases, start, stop, width) {
+  const { ranges, value } = view;
+  const end = ranges[stop - 1].end;
+  const at = phrases.map((phrase) => findPhrase(value, phrase, ranges[start].start, end));
+  let left = start;
+  let right = start;
+  let prevLeft = -1;
+  let prevRight = -1;
+  while (!at.includes(-1)) {
+    let earliest = 0;
+    let hi = 0;
+    for (let p = 0; p < at.length; p++) {
+      if (at[p] < at[earliest]) earliest = p;
+      hi = Math.max(hi, at[p] + phrases[p].length);
     }
-    return false;
-  });
+    const lo = at[earliest];
+    while (left + 1 < stop && ranges[left + 1].start <= lo) left++;
+    while (ranges[right].end < hi) right++;
+    let next = lo + 1;
+    if (right <= left) {
+      for (let p = Math.max(right, prevLeft + 1); p <= left; p++) yield [p, p];
+      if (at.length === 1) {
+        // Skip repeats until a new chunk starts or the phrase could span a cut.
+        next = Math.min(
+          left + 1 < stop ? ranges[left + 1].start : end,
+          ranges[left].end - phrases[0].length + 1,
+        );
+      }
+    } else if (hi - lo <= width && (left !== prevLeft || right !== prevRight)) {
+      yield [left, right];
+    }
+    if (right <= left || hi - lo <= width) {
+      prevLeft = left;
+      prevRight = right;
+    }
+    at[earliest] = findPhrase(value, phrases[earliest], next, end);
+  }
+}
+
+// Object spread preserves the source symbol. If the caller edited a passage,
+// its offsets are no longer trustworthy and it must stand on its own.
+function sourceOf(chunk) {
+  const source = chunk[SOURCE];
+  const range = source?.ranges[chunk.position];
+  return range && Number.isSafeInteger(chunk.position) &&
+    source.text.slice(range.start, range.end) === chunk.text ? source : null;
+}
+
+// Only consecutive passages from the very same split can support a range.
+// A caller supplying arbitrary chunk objects gets independent matches.
+function exactMatches(chunks, phrases) {
+  const singles = new Set();
+  const spans = [];
+  for (let i = 0; i < chunks.length;) {
+    const source = sourceOf(chunks[i]);
+    if (!source) {
+      if (containsPhrases(chunks[i].text, phrases)) singles.add(i);
+      i++;
+      continue;
+    }
+    const first = i;
+    const start = chunks[first].position;
+    do {
+      i++;
+    } while (
+      i < chunks.length && sourceOf(chunks[i]) === source &&
+      chunks[i].documentId === chunks[first].documentId &&
+      chunks[i].position === start + i - first
+    );
+    const stop = start + i - first;
+    const width = Math.max(source.chunkSize, phrases.join(' ').length);
+    for (const [left, right] of matchRanges(layout(source), phrases, start, stop, width)) {
+      const index = first + left - start;
+      if (left === right) singles.add(index);
+      else spans.push({ index, endPosition: right });
+    }
+  }
+  return { singles, spans };
+}
+
+function passageText(chunk, endPosition = chunk.position) {
+  if (chunk.position === endPosition) return chunk.text;
+  const source = sourceOf(chunk);
+  if (!source || !Number.isSafeInteger(endPosition) || endPosition < chunk.position ||
+    endPosition >= source.ranges.length) throw new RangeError('Invalid passage range');
+  const { text, ranges } = source;
+  return text.slice(ranges[chunk.position].start, ranges[endPosition].end);
 }
 
 function blend(lexical, semantic, lexicalWeight) {
@@ -179,6 +338,16 @@ function scoreChunk(query, chunkTerms, chunkVector, lexicalWeight) {
   return blend(lexical, cosine(prepared.vector, chunkVector), lexicalWeight);
 }
 
+function termCounts(text) {
+  const counts = new Map();
+  for (const term of terms(text)) counts.set(term, (counts.get(term) || 0) + 1);
+  return counts;
+}
+
+// Keep just enough word context for excerpts. A result never needs to
+// reference the complete document.
+const edges = new WeakMap();
+
 // Each posting carries one exact term frequency per chunk. Only matching
 // postings contribute to the weighted coverage and sparse TF-IDF cosine.
 function retrievalIndex(chunks) {
@@ -186,9 +355,7 @@ function retrievalIndex(chunks) {
   const norms = new Float64Array(chunks.length);
   const idf = (frequency) => 1 + Math.log((chunks.length + 1) / (frequency + 1));
   chunks.forEach(({ text }, index) => {
-    const counts = new Map();
-    for (const term of terms(text)) counts.set(term, (counts.get(term) || 0) + 1);
-    for (const [term, frequency] of counts) {
+    for (const [term, frequency] of termCounts(text)) {
       if (!postings.has(term)) postings.set(term, []);
       postings.get(term).push(index, 1 + Math.log(frequency));
     }
@@ -219,17 +386,40 @@ function retrievalIndex(chunks) {
       }
     }
     const matches = [];
-    chunks.forEach((chunk, index) => {
-      if (!overlap[index] && !phrases.length) return;
-      if (!containsPhrases(chunk.text, phrases)) return;
-      const lexical = total ? overlap[index] / total : 0;
-      const similarity = dot[index] / (Math.sqrt(squared * norms[index]) || 1);
+    const exact = phrases.length ? exactMatches(chunks, phrases) : null;
+    function rank(index, coverage, product, norm, extra = {}) {
+      const lexical = total ? coverage / total : 0;
+      const similarity = product / (Math.sqrt(squared * norm) || 1);
       const score = blend(lexical, similarity, lexicalWeight);
-      if (score > 0 || phrases.length) matches.push({ index, score, lexical, similarity });
-    });
-    matches.sort((a, b) => b.score - a.score || a.index - b.index);
+      if (score > 0 || exact) matches.push({ index, score, lexical, similarity, ...extra });
+    }
+    for (let i = 0; i < chunks.length; i++) {
+      if (exact ? exact.singles.has(i) : overlap[i]) rank(i, overlap[i], dot[i], norms[i]);
+    }
+    if (exact?.spans.length) {
+      const wanted = new Set(tokens);
+      for (const { index, endPosition } of exact.spans) {
+        const text = passageText(chunks[index], endPosition);
+        let coverage = 0;
+        let product = 0;
+        let norm = 0;
+        for (const [term, frequency] of termCounts(text)) {
+          const weight = idf((postings.get(term)?.length || 0) / 2);
+          const value = (1 + Math.log(frequency)) * weight;
+          norm += value * value;
+          if (wanted.has(term)) {
+            coverage += weight;
+            product += weight * value;
+          }
+        }
+        rank(index, coverage, product, norm, { text, endPosition });
+      }
+    }
+    matches.sort((a, b) => b.score - a.score || a.index - b.index ||
+      (a.endPosition ?? -1) - (b.endPosition ?? -1));
     return {
       total: matches.length,
+      hasRanges: Boolean(exact?.spans.length),
       page(offset = 0, limit = 6) {
         if (
           !Number.isSafeInteger(offset) ||
@@ -238,9 +428,20 @@ function retrievalIndex(chunks) {
           limit < 0
         )
           throw new RangeError('Use a nonnegative offset and page size');
-        return matches
-          .slice(offset, offset + limit)
-          .map(({ index, ...metrics }) => ({ ...chunks[index], ...metrics }));
+        return matches.slice(offset, offset + limit).map(({ index, ...metrics }) => {
+          const { [SOURCE]: source, ...chunk } = chunks[index];
+          const hit = { ...chunk, ...metrics };
+          if (source && exact && sourceOf(chunks[index])) {
+            const { value, ranges } = layout(source);
+            const { start } = ranges[hit.position];
+            const { end } = ranges[hit.endPosition ?? hit.position];
+            edges.set(hit, {
+              before: value.slice(Math.max(0, start - 3), start),
+              after: value.slice(end, end + 3),
+            });
+          }
+          return hit;
+        });
       },
     };
   }
@@ -248,6 +449,30 @@ function retrievalIndex(chunks) {
     return search(query, lexicalWeight).page(0, limit);
   }
   return { retrieve, search };
+}
+
+// A single literal can cross a line break or an initial such as "A. Smith".
+// Separate quoted terms still need one sentence to support a single citation.
+function quoteCandidates(hit, phrases) {
+  const { text } = hit;
+  const sentences = text
+    .split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!phrases.length || !sentences.length) return sentences;
+  let cursor = 0;
+  const ranges = sentences.map((s) => {
+    const start = text.indexOf(s, cursor);
+    cursor = start + s.length;
+    return { start, end: cursor };
+  });
+  const view = layout({ text, ranges }, edges.get(hit));
+  const width = phrases.length === 1 ? phrases[0].length : 0;
+  const candidates = [];
+  for (const [left, right] of matchRanges(view, phrases, 0, ranges.length, width)) {
+    candidates.push(text.slice(ranges[left].start, ranges[right].end));
+  }
+  return candidates;
 }
 
 // Only quote text that contains a query term. Use the containing chunk as
@@ -271,9 +496,7 @@ function excerpts(query, hits, limit = 4) {
     const coverage = hit.lexical ?? 1;
     const relative = leader > 0 ? hit.score / leader : 1;
     if (!phrases.length && (coverage < 0.18 || relative < 0.44)) return;
-    for (const raw of hit.text.split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/u)) {
-      const sentence = raw.trim();
-      if (!sentence || !containsPhrases(sentence, phrases)) continue;
+    for (const sentence of quoteCandidates(hit, phrases)) {
       const found = new Set(terms(sentence));
       const matches = [...wanted].filter((term) => found.has(term)).length;
       const singles = context ? [...han].filter((term) => found.has(term)).length : 0;
@@ -383,6 +606,7 @@ function exportMatches(query, results, settings, filters = {}) {
       matches.push({
         rank: matches.length + 1,
         chunk: hit.position + 1,
+        ...(hit.endPosition != null ? { endChunk: hit.endPosition + 1 } : {}),
         sourceIds: ids,
         text: hit.text,
         score: hit.score,
@@ -585,6 +809,8 @@ const api = {
   vectorFromTerms,
   cosine,
   splitText,
+  splitPassages,
+  passageText,
   prepareQuery,
   retrievalIndex,
   scoreChunk,

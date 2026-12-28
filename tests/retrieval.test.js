@@ -161,3 +161,132 @@ test('the ranking uses only text and exposes no input metadata as a match', () =
   assert.equal(result[0].name, 'wizard.txt');
   assert.equal(result[0].url, 'https://example.org/wizard');
 });
+
+function book(text, size, overlap = 0) {
+  const pieces = core.splitPassages(text, size, overlap);
+  assert.deepEqual(pieces.map((p) => p.text), core.splitText(text, size, overlap));
+  return core.retrievalIndex(pieces.map((p) => ({ ...p, documentId: 'doc' })));
+}
+
+test('literal phrases cross a cut, keeping the original whitespace and offsets', () => {
+  const query = '"7.2 m/s"';
+  for (const gap of [' ', '   ', '\t', '\n   ']) {
+    const source = 'wind reads 7.2' + gap + 'm/s today';
+    const hits = book(source, 14).retrieve(query);
+    assert.equal(hits.length, 1);
+    const [hit] = hits;
+    assert.deepEqual([hit.position, hit.endPosition, hit.documentId], [0, 1, 'doc']);
+    assert.equal(hit.text, source);
+    assert.equal(hit.lexical, 1);
+    assert.ok(hit.similarity > 0 && hit.similarity <= 1);
+    assert.equal(core.excerpts(query, hits)[0].sentence, source);
+  }
+});
+
+test('never join unrelated records or a filtered, reordered or edited run', () => {
+  const query = '"lunar station"';
+  const a = core.splitPassages('lunar station', 5);
+  const b = core.splitPassages('lunar station', 5);
+  const search = (chunks) => core.retrievalIndex(chunks).search(query).total;
+  assert.equal(search(a), 1);
+  assert.equal(search([a[0], b[1], b[2]]), 0);
+  assert.equal(search(a.map(({ text, position }) => ({ text, position }))), 0);
+  assert.equal(search([a[0], a[2]]), 0);
+  assert.equal(search([a[0], a[2], a[1]]), 0);
+  assert.equal(search([{ ...a[0], documentId: 'a' }, a[1], a[2]]), 0);
+  assert.equal(search([a[0], { ...a[1], text: 'changed' }, a[2]]), 0);
+  assert.equal(search([a[0], { ...a[1], position: 12 }, a[2]]), 0);
+  assert.equal(search(a.slice(1)), 0);
+  assert.throws(() => core.passageText(a[0], 42), RangeError);
+});
+
+test('overlapping chunks do not duplicate text and long phrases can span many chunks', () => {
+  const hits = book('xyz lunar station next', 10, 3).retrieve('"lunar station"');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].text, 'xyz lunar station');
+  const [long] = book('aaa bbb ccc ddd eee fff', 5, 1).retrieve('"aaa bbb ccc ddd eee"');
+  assert.deepEqual([long.position, long.endPosition], [0, 4]);
+  assert.equal(long.text, 'aaa bbb ccc ddd eee f');
+  const covered = book('abc monsoon abc', 12, 9).retrieve('"monsoon"');
+  assert.equal(covered.length, 2);
+  assert.ok(covered.every((h) => h.endPosition == null));
+});
+
+test('cuts inside words, decimals and dates cannot manufacture matches', () => {
+  for (const [sample, query] of [
+    ['APIary', '"api"'],
+    ['_API', '"api"'],
+    ['𐐀API', '"api"'],
+    ['API𐐀', '"api"'],
+    ['3.42', '42'],
+    ['42.0', '42'],
+    ['1935.32', '1935.3'],
+    ['11935.3', '1935.3'],
+    ['2024-06-251', '2024-06-25'],
+  ]) {
+    for (let size = 1; size <= sample.length; size++) {
+      assert.equal(book(sample, size).search(query).total, 0, sample + ' at ' + size);
+    }
+    assert.equal(index(sample).search(query).total, 0, sample);
+  }
+  const hits = book('API. APIary', 8).retrieve('"API"');
+  assert.deepEqual(core.excerpts('"API"', hits).map((e) => e.sentence), ['API.']);
+});
+
+test('canonical forms, compatibility expansions and Unicode edges preserve the original source', () => {
+  for (const [sample, query] of [
+    ['🌝  ﬀ  女 😎 city', '"ff 女 😎 city"'],
+    ['中文ＡＰＩ接口', '"api"'],
+    ['ΟΔΟΣ', '"οδος"'],
+    ['Cafe\u0301 de lune', '“CAFÉ de LUNE”'],
+    ['检验日期２０２４－０６－２５。', '2024-06-25'],
+    ['样品１９３５．３克。', '1935.3'],
+    ['上次检验１２３４号', '１２３４'],
+  ]) {
+    for (let size = 1; size <= sample.length; size++) {
+      const hits = book(sample, size, Math.floor(size / 2)).retrieve(query);
+      assert.ok(hits.length > 0, sample + ' at ' + size);
+      assert.ok(hits.every((h) => sample.includes(h.text)));
+      assert.ok(core.excerpts(query, hits).length > 0);
+    }
+  }
+});
+
+test('a single quote can contain an initial or a line break without adjoining other sentences', () => {
+  const text = 'Earlier. A. Smith\nspoke here. Later.';
+  const query = '"A. Smith spoke"';
+  const hits = book(text, 80).retrieve(query);
+  assert.equal(core.excerpts(query, hits)[0].sentence, 'A. Smith\nspoke here.');
+  assert.deepEqual(core.excerpts('"A." "here"', hits), []);
+});
+
+test('multiple quoted terms crossing a cut must remain local and order independent', () => {
+  const search = book('xyz lunar station ok', 14);
+  for (const query of ['"lunar" "station"', '"station" "lunar"', '"station" "lunar" "lunar"']) {
+    const hits = search.retrieve(query);
+    assert.equal(hits.length, 1);
+    assert.deepEqual([hits[0].position, hits[0].endPosition], [0, 1]);
+    assert.equal(core.excerpts(query, hits).length, 1);
+  }
+  assert.equal(book('lunar ' + 'x'.repeat(16) + ' station', 14).search('"lunar" "station"').total, 0);
+});
+
+test('a range is pageable and exported with all origins but no surrounding source', () => {
+  const source = 'a'.repeat(172) + ' lunar station. ' + 'b'.repeat(180) + 'private tail';
+  const references = [{ id: 'a', name: 'reading' }, { id: 'b', name: 'reading' }];
+  const pieces = core.splitPassages(source, 180).map((piece) => ({ ...piece, references }));
+  const query = '"lunar station"';
+  const results = core.retrievalIndex(pieces).search(query);
+  assert.equal(results.total, 1);
+  assert.deepEqual(results.page(1), []);
+  const [hit] = results.page();
+  assert.deepEqual(Object.getOwnPropertySymbols(hit), []);
+  assert.ok(!JSON.stringify(hit).includes('private tail'));
+  const out = core.exportMatches(query, results, { chunkSize: 180, overlap: 0 });
+  assert.equal(out.matches[0].chunk, 1);
+  assert.equal(out.matches[0].endChunk, 2);
+  assert.deepEqual(out.matches[0].sourceIds, ['a', 'b']);
+  assert.equal(out.matches[0].text, source.slice(0, 360));
+  assert.equal(out.passages[0].rank, 1);
+  assert.ok(!JSON.stringify(out).includes('private tail'));
+});
