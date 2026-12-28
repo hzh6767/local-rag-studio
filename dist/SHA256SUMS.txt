@@ -1,0 +1,2 @@
+9f5543b6af6a471442fed984496178b132c839617daa8fc5343b0abe33d2ba9b  Local-RAG-Studio-1.4.0.zip
+6199b745c5bd7690cbac6fa2a122dbead0c46d4522ce86a9f0803f23c4f963fa  Local-RAG-Studio.html

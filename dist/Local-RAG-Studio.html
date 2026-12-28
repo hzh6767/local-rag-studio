@@ -1,0 +1,3944 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'" />
+    <link rel="icon" href="data:," />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
+    <meta name="theme-color" content="#101725" />
+    <meta
+      name="description"
+      content="A local-first RAG workspace with ingestion, hybrid retrieval, citations, and evaluation."
+    />
+    <title>Local RAG Studio</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #101725;
+        --panel: #172236;
+        --panel2: #1d2b43;
+        --line: #314360;
+        --ink: #edf5ff;
+        --muted: #9aacc4;
+        --accent: #7ee0c3;
+        --accent2: #89a8ff;
+        --warn: #ffd27d;
+        --danger: #ff8c99;
+        --shadow: 0 18px 50px #05091266;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-width: 320px;
+        color: var(--ink);
+        background: radial-gradient(circle at 10% 0, #233b6b 0, transparent 35%), var(--bg);
+        font:
+          15px/1.5 Inter,
+          ui-sans-serif,
+          system-ui,
+          sans-serif;
+      }
+      button,
+      input,
+      textarea,
+      select {
+        font: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      .app {
+        width: min(1440px, calc(100% - 36px));
+        margin: auto;
+        padding: 26px 0 42px;
+      }
+      .top {
+        display: flex;
+        justify-content: space-between;
+        gap: 24px;
+        align-items: flex-end;
+        margin-bottom: 22px;
+      }
+      .kicker {
+        margin: 0 0 8px;
+        color: var(--accent);
+        font:
+          700 11px/1 ui-monospace,
+          monospace;
+        letter-spacing: 0.18em;
+      }
+      .top h1 {
+        margin: 0;
+        font-size: clamp(2.3rem, 5vw, 4.6rem);
+        line-height: 0.92;
+        letter-spacing: -0.06em;
+      }
+      .lede {
+        max-width: 450px;
+        color: var(--muted);
+        margin: 0;
+      }
+      .tabs {
+        display: flex;
+        gap: 8px;
+        overflow: auto;
+        margin-bottom: 16px;
+      }
+      #language {
+        margin-inline-start: auto;
+        min-width: 76px;
+        font-size: 0.88rem;
+        font-weight: 600;
+      }
+      html:lang(zh) .top h1 {
+        letter-spacing: -0.04em;
+      }
+      html:lang(zh) .kicker {
+        font-size: 13px;
+        letter-spacing: 0.1em;
+      }
+      .tab {
+        border: 1px solid var(--line);
+        padding: 9px 14px;
+        color: var(--muted);
+        background: #142036;
+        border-radius: 8px;
+        white-space: nowrap;
+      }
+      .tab.active,
+      .tab:hover {
+        color: var(--ink);
+        border-color: var(--accent);
+        background: #1a3340;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: 340px 1fr;
+        gap: 16px;
+      }
+      .panel {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: linear-gradient(145deg, #19263b, #131d2f);
+        box-shadow: var(--shadow);
+        padding: 18px;
+      }
+      .panel h2 {
+        font-size: 1.05rem;
+        margin: 0 0 12px;
+      }
+      .drop {
+        border: 1px dashed #54749c;
+        border-radius: 10px;
+        padding: 20px;
+        text-align: center;
+        color: var(--muted);
+        background: #15233a;
+      }
+      .drop strong {
+        display: block;
+        color: var(--ink);
+        margin-bottom: 4px;
+      }
+      .drop input {
+        max-width: 100%;
+        margin-top: 12px;
+      }
+      .field {
+        display: grid;
+        gap: 6px;
+        margin-top: 13px;
+      }
+      .field label,
+      .small {
+        color: var(--muted);
+        font-size: 0.8rem;
+      }
+      .field input,
+      .field textarea,
+      .field select {
+        width: 100%;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 9px 10px;
+        color: var(--ink);
+        background: #101a2b;
+      }
+      .field textarea {
+        resize: vertical;
+        min-height: 92px;
+      }
+      .row {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+      }
+      .row > * {
+        flex: 1;
+      }
+      .primary,
+      .secondary {
+        border-radius: 7px;
+        padding: 10px 13px;
+      }
+      .primary {
+        border: 1px solid var(--accent);
+        color: #09221d;
+        background: var(--accent);
+        font-weight: 800;
+      }
+      .secondary {
+        border: 1px solid var(--line);
+        color: var(--ink);
+        background: transparent;
+      }
+      .primary:hover {
+        filter: brightness(1.08);
+      }
+      .secondary:hover {
+        border-color: var(--accent2);
+      }
+      .docs {
+        display: grid;
+        gap: 8px;
+        margin-top: 14px;
+        max-height: 340px;
+        overflow: auto;
+      }
+      .doc {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #142139;
+      }
+      .doc strong {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .doc span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.75rem;
+      }
+      .icon {
+        border: 0;
+        color: var(--danger);
+        background: transparent;
+        padding: 3px;
+      }
+      .workspace {
+        display: grid;
+        grid-template-columns: 1.25fr 0.75fr;
+        gap: 16px;
+      }
+      .answer {
+        min-height: 270px;
+      }
+      .answer h2 {
+        font-size: 1.45rem;
+      }
+      .question {
+        display: flex;
+        gap: 8px;
+      }
+      .question input {
+        flex: 1;
+        min-width: 0;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 11px;
+        background: #101a2b;
+        color: var(--ink);
+      }
+      .answer-body {
+        margin-top: 18px;
+        color: #d9e8f7;
+        white-space: pre-wrap;
+      }
+      .citation {
+        display: inline-block;
+        margin: 2px 4px 2px 0;
+        padding: 2px 6px;
+        border-radius: 5px;
+        color: var(--accent);
+        background: #173b3a;
+        font-size: 0.76rem;
+      }
+      .empty {
+        color: var(--muted);
+      }
+      .hits {
+        display: grid;
+        gap: 9px;
+        max-height: 360px;
+        overflow: auto;
+      }
+      .hit {
+        padding: 11px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #142139;
+      }
+      .hit header {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        color: var(--accent2);
+        font-size: 0.78rem;
+      }
+      .hit p {
+        margin: 6px 0 0;
+        color: #c5d3e5;
+        font-size: 0.86rem;
+      }
+      .metric {
+        display: flex;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--line);
+        padding: 9px 0;
+        color: var(--muted);
+      }
+      .metric strong {
+        color: var(--ink);
+      }
+      .status {
+        min-height: 1.5em;
+        color: var(--warn);
+        font-size: 0.82rem;
+      }
+      .view {
+        display: none;
+      }
+      .view.active {
+        display: block;
+      }
+      .eval-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+      }
+      .score {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 15px;
+        background: #142139;
+      }
+      .score strong {
+        display: block;
+        color: var(--accent);
+        font-size: 1.5rem;
+      }
+      #source-totals, #source-rounds {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+        gap: 12px;
+        margin-top: 14px;
+      }
+      #source-rounds {
+        grid-template-columns: repeat(auto-fit, minmax(min(272px, 100%), 1fr));
+      }
+      #view-overview .panel h2:not(:first-child) {
+        margin-top: 24px;
+      }
+      .round-card {
+        padding: 14px;
+        min-width: 0;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        overflow-wrap: anywhere;
+      }
+      .round-card h3 {
+        font-size: 1rem;
+        margin: 0;
+      }
+      .round-card button {
+        display: block;
+        margin-block: 6px;
+        width: 100%;
+        text-align: left;
+      }
+      .footer {
+        margin-top: 18px;
+        color: var(--muted);
+        font-size: 0.75rem;
+      }
+      .toast {
+        position: fixed;
+        right: 22px;
+        bottom: 22px;
+        padding: 11px 14px;
+        border: 1px solid var(--accent);
+        background: #183238;
+        border-radius: 8px;
+        color: var(--ink);
+        opacity: 0;
+        transform: translateY(8px);
+        transition: 0.2s;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: none;
+      }
+      .jump {
+        display: none;
+      }
+      @media (max-width: 980px) {
+        #view-ask.has-sources .jump {
+          display: block;
+          width: 100%;
+          margin-block: 12px;
+        }
+        #view-ask.has-sources .jump:first-child {
+          margin-top: 0;
+        }
+        #docs {
+          max-height: min(230px, 40svh);
+        }
+        .tabs {
+          flex-wrap: wrap;
+        }
+        .field input:not([type="range"]),
+        .field textarea,
+        .field select,
+        #query {
+          font-size: 16px;
+        }
+        .layout,
+        .workspace {
+          grid-template-columns: 1fr;
+        }
+      }
+      @media (max-width: 620px) {
+        .app {
+          width: min(100% - 20px, 1440px);
+        }
+        .top {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+        .eval-grid {
+          grid-template-columns: 1fr 1fr;
+        }
+        .question {
+          flex-direction: column;
+        }
+      }
+      .layout,
+      .workspace,
+      .panel,
+      .doc div,
+      .hit {
+        min-width: 0;
+      }
+      .layout,
+      .workspace {
+        align-items: start;
+      }
+      .workspace {
+        align-content: start;
+      }
+      .search-settings {
+        border-block: 1px solid var(--line);
+        margin-top: 14px;
+        padding: 12px 0;
+      }
+      .search-settings > summary {
+        margin: 0;
+      }
+      .field input {
+        min-width: 0;
+      }
+      @media (min-width: 1151px) {
+        .hits {
+          max-height: 64vh;
+        }
+      }
+      .doc,
+      .hit,
+      .chunk-view,
+      .answer-body,
+      .toast {
+        overflow-wrap: anywhere;
+      }
+      .doc {
+        align-items: start;
+      }
+      .doc > div {
+        flex: 1;
+      }
+      .doc strong {
+        white-space: normal;
+      }
+      .tab:focus-visible,
+      button:focus-visible,
+      summary:focus-visible,
+      .hit:focus {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+      }
+      .hit:focus {
+        background: #1c3441;
+      }
+      .citation {
+        border: 1px solid #356e67;
+        text-align: left;
+        max-width: 100%;
+        white-space: normal;
+      }
+      .citation:hover,
+      summary:hover {
+        color: white;
+      }
+      .citation,
+      summary {
+        cursor: pointer;
+      }
+      summary {
+        margin-top: 10px;
+        color: var(--accent);
+      }
+      .chunk-view {
+        white-space: pre-wrap;
+        color: var(--ink);
+      }
+      .chunk-pages {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .chunk-pages button {
+        padding: 4px 10px;
+      }
+      .transfer {
+        flex-wrap: wrap;
+      }
+      .transfer > * {
+        flex-basis: 110px;
+        padding: 8px;
+      }
+      .secondary:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      .toast {
+        max-width: min(420px, calc(100% - 44px));
+        pointer-events: none;
+      }
+      .hit header span {
+        flex-shrink: 0;
+      }
+      .source-kind {
+        color: var(--accent);
+        font-size: 0.78rem;
+        font-weight: 700;
+      }
+      .source-link {
+        display: block;
+        color: #afcaff;
+        font-size: 0.83rem;
+        margin: 4px 0;
+        text-underline-offset: 3px;
+      }
+      .web-info {
+        margin-top: 7px;
+        font-size: 0.8rem;
+        color: #adbfde;
+      }
+      .doc[hidden] {
+        display: none;
+      }
+      /* Keep the compact list above the search box at its real height.
+         An estimated first row can move a citation during a click. */
+      #docs .doc:nth-child(n + 9),
+      #library-docs .doc:nth-child(n + 13) {
+        content-visibility: auto;
+        contain-intrinsic-size: auto 92px;
+      }
+      #web-status, #match-query {
+        overflow-wrap: anywhere;
+        color: var(--accent);
+      }
+      #web-status:empty, #match-query:empty,
+      .field[hidden] {
+        display: none;
+      }
+      #match-query {
+        margin-bottom: 2px;
+      }
+      #scope-label {
+        margin-block: 8px;
+      }
+      #origin-controls:not([hidden]) {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
+        column-gap: 12px;
+        margin: 0 0 14px;
+      }
+      #origin-controls .field {
+        min-width: 0;
+        margin: 4px 0;
+        align-content: end;
+      }
+      #origin-controls p {
+        grid-column: 1 / -1;
+        margin: 6px 0 0;
+      }
+      #origin-count, .origin-line {
+        color: var(--accent);
+      }
+      .origin-line, .web-info {
+        overflow-wrap: anywhere;
+      }
+      .origin-line {
+        display: block;
+        margin-top: 4px;
+        font-size: 0.79rem;
+      }
+      .origin-list {
+        margin-top: 8px;
+      }
+      .origin-list ul {
+        padding-left: 1.3em;
+      }
+      .origin-list li + li {
+        margin-top: 6px;
+      }
+      .web-preview {
+        margin: 6px 0;
+        color: var(--ink);
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        font-size: 0.86rem;
+      }
+      #source-scope,
+      #origin-controls select {
+        max-width: 100%;
+        font: inherit;
+      }
+      @media (max-width: 1150px) {
+        #hits {
+          max-height: max(360px, 64svh);
+        }
+      }
+      .hit mark {
+        background: #254e4c;
+        color: #eefff6;
+        border-radius: 2px;
+      }
+      .hit mark[aria-current] {
+        background: #ffdb8c;
+        color: #24201a;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+      .hit .small {
+        margin-top: 4px;
+      }
+      .context,
+      .compare {
+        background: transparent;
+        border: 0;
+        padding: 8px 0 3px;
+        color: var(--accent);
+        font-size: 0.8rem;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .compare {
+        display: block;
+        text-align: left;
+      }
+      #share-evidence {
+        margin: 8px 0 12px;
+        font-size: 0.86rem;
+      }
+      #share-evidence summary {
+        width: fit-content;
+        cursor: pointer;
+        color: var(--accent);
+      }
+      #evidence-pages:not([hidden]) {
+        display: flex;
+        gap: 9px;
+        margin-block: 8px;
+        flex-wrap: wrap;
+      }
+      #evidence-pages .secondary {
+        padding: 6px 12px;
+      }
+      #match-count:empty {
+        display: none;
+      }
+      .doc .icon {
+        padding: 5px;
+      }
+      #library-docs {
+        max-height: none;
+      }
+      .status:empty {
+        min-height: 0;
+      }
+      #ingest-status:empty {
+        display: none;
+      }
+      #choose-copy:not([hidden]) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      @media (max-width: 1150px) {
+        .workspace {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 620px) {
+        .layout {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        #language {
+          flex-grow: 1;
+          margin: 0;
+        }
+        .tab {
+          font-size: 0.8rem;
+          padding: 8px;
+          flex-grow: 1;
+        }
+        .kicker {
+          line-height: 1.5;
+        }
+        .panel {
+          padding: 14px;
+        }
+        .eval-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      #review-filters {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr));
+        column-gap: 12px;
+      }
+      #review-filters .field {
+        min-width: 0;
+        align-content: end;
+      }
+      .review-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-block: 14px;
+      }
+      .review-top {
+        margin-top: 0;
+      }
+      .review-top h2 {
+        margin: 0 auto 0 0;
+      }
+      #review-options {
+        display: none;
+      }
+      #review-tools summary {
+        color: var(--accent2);
+        cursor: pointer;
+        width: fit-content;
+        font-size: 0.88rem;
+      }
+      @media (min-width: 1000px) {
+        #review-list {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      #review-count {
+        margin: 0 auto 0 0;
+        color: var(--accent);
+      }
+      .review-actions button, #show-review {
+        padding: 8px 11px;
+        font-size: 0.85rem;
+      }
+      #review-list {
+        display: grid;
+        gap: 12px;
+        max-height: min(60svh, 700px);
+        overflow: auto;
+        padding: 2px;
+      }
+      #review-list article {
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        overflow-wrap: anywhere;
+        background: #101a2b;
+        padding: 14px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px 20px;
+      }
+      #review-list h3 {
+        margin: 4px 0;
+        font-size: 1rem;
+      }
+      .review-toggle {
+        align-self: start;
+        display: flex;
+        gap: 8px;
+        cursor: pointer;
+        align-items: center;
+        padding: 8px;
+        font-size: 0.9rem;
+        border-radius: 7px;
+        background: #1c2e45;
+      }
+      .review-toggle input {
+        margin: 0;
+        width: 18px;
+        height: 18px;
+        accent-color: var(--accent);
+      }
+      .review-toggle:has(input:checked) {
+        background: #154639;
+      }
+      #review-message:empty {
+        margin: 0;
+      }
+      #review-filters input {
+        min-width: 0;
+      }
+      .location-label {
+        font-variant-numeric: tabular-nums;
+      }
+      @media (max-width: 620px) {
+        #review-filters {
+          grid-template-columns: minmax(0, 1fr) auto;
+          align-items: end;
+        }
+        #review-options {
+          display: block;
+          padding: 9px;
+          min-height: 42px;
+        }
+        #review-filters .field:not(:first-child) {
+          grid-column: 1 / -1;
+        }
+        #review-filters:not(.expanded) .field:not(:first-child) {
+          display: none;
+        }
+        #review-tools summary {
+          min-height: 32px;
+        }
+        #review-message {
+          margin: 4px 0;
+        }
+        #review-list article {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .review-toggle {
+          justify-self: start;
+        }
+        #review-count {
+          flex-basis: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="app">
+      <header class="top">
+        <div>
+          <p class="kicker" data-zh="本地资料检索与核对">OFFLINE DOCUMENT SEARCH</p>
+          <h1>Local RAG Studio</h1>
+        </div>
+        <p class="lede" data-zh="在浏览器里整理文档、核对检索记录、查看带出处的原文摘录。文件始终保留在本地。">
+          Search your documents, compare sources and check quotes in context. Your files stay in this browser.
+        </p>
+      </header>
+      <nav class="tabs" aria-label="Studio views" data-zh-aria-label="工作区页面">
+        <button class="tab active" aria-pressed="true" data-view="ask" data-zh="提问与检索">Ask & Retrieve</button
+        ><button class="tab" aria-pressed="false" data-view="library" data-zh="文档库">Document Library</button
+        ><button class="tab" aria-pressed="false" data-view="eval" data-zh="检索评测">Evaluation</button
+        ><button class="tab" aria-pressed="false" data-view="review" data-zh="线索复核">Link review</button
+        ><button class="tab" aria-pressed="false" data-view="overview" data-zh="来源概览">Source overview</button>
+        <button class="secondary" type="button" id="language" lang="zh-CN">中文</button>
+      </nav>
+      <p class="status" id="ingest-status" role="status"></p>
+      <div id="choose-copy" hidden>
+        <button class="secondary" type="button" id="use-saved" data-zh="使用已保存的版本">Use saved copy</button>
+        <button class="secondary" type="button" id="save-this-tab" data-zh="改用当前标签页的版本">Save this tab instead</button>
+      </div>
+      <section class="view active" id="view-ask">
+        <button class="jump primary" type="button" data-jump="query" data-zh="直接搜索已有资料">Search indexed sources</button>
+        <div class="layout">
+          <aside class="panel">
+            <h2 data-zh="导入资料">Ingest sources</h2>
+            <div class="drop" id="drop">
+              <strong data-zh="拖放文件到这里">Drop files here</strong><span data-zh="支持 TXT、Markdown、CSV、JSON 及代码文件">TXT, Markdown, CSV, JSON, or source files</span
+              ><input
+                id="file-input"
+                aria-label="Add source files" data-zh-aria-label="选择资料文件"
+                type="file"
+                multiple
+                accept=".txt,.md,.csv,.json,.js,.ts,.py,.html,.css"
+              />
+            </div>
+            <div class="field">
+              <label for="note-title" data-zh="笔记标题（选填）">Note title (optional)</label
+              ><input id="note-title" maxlength="120" placeholder="Release notes" data-zh-placeholder="例如，项目更新说明" />
+              <label for="paste" data-zh="粘贴笔记">Paste a note</label
+              ><textarea
+                id="paste"
+                placeholder="Add a short policy, meeting note, or product fact..." data-zh-placeholder="粘贴政策条款、会议笔记或产品资料…"
+              ></textarea
+              ><button class="secondary" id="add-note" type="button" data-zh="添加笔记">Add pasted note</button>
+            </div>
+            <details class="search-settings">
+              <summary data-zh="检索设置">Retrieval settings</summary>
+              <div class="field">
+                <label for="chunk-size"><span data-zh="片段长度">Chunk size</span> <span id="chunk-label">480</span> <span data-zh="个字符">chars</span></label
+                ><input id="chunk-size" type="range" min="180" max="900" value="480" />
+              </div>
+              <div class="field">
+                <label for="overlap"><span data-zh="重叠长度">Overlap</span> <span id="overlap-label">80</span> <span data-zh="个字符">chars</span></label
+                ><input id="overlap" type="range" min="0" max="180" value="80" />
+              </div>
+              <div class="field">
+                <label for="top-k"><span data-zh="每页片段数">Chunks per page</span> <span id="top-k-label">6</span></label
+                ><input id="top-k" type="range" min="1" max="10" value="6" />
+              </div>
+              <div class="field">
+                <label for="lexical-weight"><span data-zh="词项覆盖率权重">Term coverage weight</span> <span id="lexical-label">62%</span></label
+                ><input id="lexical-weight" type="range" min="0" max="100" value="62" />
+              </div>
+            </details>
+            <div class="row transfer" style="margin-top: 12px">
+              <button class="secondary" id="sample" type="button" data-zh="载入示例">Load sample</button>
+              <button class="secondary" id="export-workspace" type="button" data-zh="导出 JSON">Export JSON</button>
+              <button class="secondary" id="import-workspace" type="button" data-zh="导入工作区">Import workspace</button>
+              <input id="workspace-file" type="file" accept=".json,application/json" hidden />
+              <button class="secondary" id="import-web" type="button" aria-describedby="web-hint" data-zh="导入网页证据">Import web evidence</button>
+              <input id="web-file" type="file" accept=".jsonl,application/x-ndjson" hidden />
+            </div>
+            <p class="small" id="web-hint" data-zh="选择 Wide Web Search 的 hits.jsonl 可保留每条摘录和检索轮次。results.jsonl 只提供汇总摘要。">
+              Import hits.jsonl from Wide Web Search for individual excerpts and search rounds. A results.jsonl file provides summaries only.
+            </p>
+            <p class="small" id="web-status" role="status"></p>
+            <button type="button" id="show-review" class="secondary" hidden></button>
+            <details id="paste-web">
+              <summary data-zh="粘贴检索记录">Paste search records</summary>
+              <div class="field">
+                <label for="web-text" data-zh="Wide Web Search 的 JSONL 记录">Wide Web Search JSONL</label>
+                <textarea id="web-text" spellcheck="false" placeholder="One JSON object per line" data-zh-placeholder="每行填写一个 JSON 对象"></textarea>
+                <button type="button" class="secondary" id="add-web-text" data-zh="导入粘贴的记录">Import pasted records</button>
+              </div>
+            </details>
+            <button class="jump secondary" type="button" data-jump="query" data-zh="前往搜索框">Go to search</button>
+            <div class="docs" id="docs"></div>
+          </aside>
+          <section class="workspace">
+            <article class="panel answer">
+              <h2 data-zh="搜索本地知识库">Ask your local knowledge base</h2>
+              <div id="scope-label" class="field" hidden>
+                <label for="source-scope" data-zh="检索与评测范围">Search and evaluate in</label>
+                <select id="source-scope">
+                  <option value="all" data-zh="全部来源">All sources</option>
+                  <option value="local" data-zh="本地文档">Local documents</option>
+                  <option value="snippet" data-zh="搜索摘要">Search snippets</option>
+                  <option value="excerpt" data-zh="网页摘录">Page excerpts</option>
+                  <option value="supplied" data-zh="手工导入的摘录">Supplied excerpts</option>
+                </select>
+              </div>
+              <div class="field" id="channel-field" hidden>
+                <label for="channel-scope" data-zh="发现渠道">Discovery channel</label>
+                <select id="channel-scope">
+                  <option value="" data-zh="不限渠道">All channels</option>
+                  <option value="feed" data-zh="订阅源">Feeds</option>
+                  <option value="window" data-zh="分时段搜索">Date windows</option>
+                  <option value="other" data-zh="其他网页记录">Other web records</option>
+                </select>
+              </div>
+              <div id="origin-controls" hidden>
+                <div class="field">
+                  <label for="round-scope" data-zh="报告与检索轮次">Report and search round</label>
+                  <select id="round-scope">
+                    <option value="" data-zh="全部报告和轮次">All reports and rounds</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="change-scope" data-zh="与前几轮相比">Compared with earlier rounds</label>
+                  <select id="change-scope">
+                    <option value="" data-zh="全部记录">All observations</option>
+                    <option value="new_url" data-zh="新网址">New URL</option>
+                    <option value="new_evidence" data-zh="旧网址的新内容">Additional evidence</option>
+                    <option value="repeat" data-zh="重复内容">Repeated evidence</option>
+                  </select>
+                </div>
+                <p class="small" data-zh="轮次以各份报告的输入顺序为准。检索词不同也可能返回不同摘要，认定原文已修改前请打开来源核对。">
+                  Rounds follow the order in each report. A new snippet can come from a different
+                  query. Check the original page before treating it as a revision.
+                </p>
+              </div>
+              <p id="origin-count" class="small" role="status" hidden></p>
+              <div class="question">
+                <input
+                  id="query" type="search" enterkeyhint="search"
+                  aria-label="Question" data-zh-aria-label="提问"
+                  aria-describedby="search-hint"
+                  placeholder="What does the workspace say about privacy?" data-zh-placeholder="例如，资料中如何说明隐私保护？"
+                  maxlength="240"
+                /><button class="primary" id="ask" type="button" data-zh="搜索">Search</button>
+              </div>
+              <p class="small" id="search-hint" data-zh="用“双引号”匹配短语。跨片段的结果会标明起止编号。点击第一页的引用可定位原句。">
+                Use “double quotes” for a phrase. A range shows a match across chunks.
+                Select a citation to see the highlighted text on the first page.
+              </p>
+              <div class="answer-body empty" id="answer" aria-live="polite" data-zh="请先添加文档再提问。这里将显示相关原句及其出处。">
+                Add a document, then ask a question. Every answer will show its supporting chunks.
+              </div>
+              <div class="metric"><span data-zh="已索引片段">Indexed chunks</span><strong id="chunk-count">0</strong></div>
+              <div class="metric"><span data-zh="上次检索耗时">Last query latency</span><strong id="latency">—</strong></div>
+            </article>
+            <article class="panel">
+              <h2 data-zh="相关证据">Ranked evidence</h2>
+              <p class="small" id="match-query"></p>
+              <p class="small" id="match-count" role="status"></p>
+              <details id="share-evidence">
+                <summary data-zh="导出匹配结果">Export matches</summary>
+                <p class="small" id="matches-hint" data-zh="包含当前显示的问题、所有页的匹配片段、引用和来源链接。分享前请检查 JSON 中的内容。">
+                  Includes the displayed question, all matching chunks across pages, their
+                  citations and source links. Review the JSON before sharing.
+                </p>
+                <button class="secondary" type="button" disabled id="export-matches" aria-describedby="matches-hint" data-zh="下载全部匹配记录">
+                  Download all matches
+                </button>
+              </details>
+              <div id="evidence-pages" hidden>
+                <button type="button" class="secondary" id="previous-page" data-zh="上一页">Previous</button>
+                <button type="button" class="secondary" id="next-page" data-zh="下一页">Next</button>
+              </div>
+              <div class="hits" id="hits" aria-live="polite">
+                <p class="empty" data-zh="还没有执行检索。">No retrieval run yet.</p>
+              </div>
+            </article>
+            <div class="jump">
+              <button class="jump secondary" type="button" data-jump="query" data-zh="换个问题">Ask another question</button>
+              <button class="jump secondary" type="button" data-jump="file-input" data-zh="返回导入资料">Back to imports</button>
+            </div>
+          </section>
+        </div>
+      </section>
+      <section class="view" id="view-library">
+        <div class="panel">
+          <h2 data-zh="文档库">Indexed document explorer</h2>
+          <p class="small" data-zh="展开文档查看切分后的片段。移除单个来源会保留其他文档。">
+            Inspect chunk boundaries and remove a source without losing the rest of the workspace.
+          </p>
+          <div class="field">
+            <label for="filter-docs" data-zh="按标题、主机名、编号或来源位置筛选（例如 R2 #1、F1#2、D6）">Filter by title, host, ID or address (R2 #1, F1#2, D6)</label>
+            <input type="search" id="filter-docs" aria-controls="library-docs" />
+          </div>
+          <p id="library-count" class="small" role="status"></p>
+          <div class="docs" id="library-docs"></div>
+        </div>
+      </section>
+      <section class="view" id="view-review">
+        <div class="panel">
+          <div class="review-actions review-top">
+            <h2 tabindex="-1" id="review-heading" data-zh="复核未收录的线索">Review unindexed links</h2>
+            <button class="primary" id="review-download" type="button" data-zh="导出全部筛选结果">Save all filtered rows</button>
+          </div>
+          <p class="small" data-zh="清单仅存于当前标签页。关闭前请单独导出，文件含网址和勾选状态。">
+            This tab holds the list. Save it separately before closing. The file includes URLs and checkmarks.
+          </p>
+          <details id="review-tools" open>
+            <summary data-zh="导入与管理清单">Import and manage links</summary>
+            <p class="small" data-zh="清单只列标题、目录和链接。勾选仅记录个人进度。打开链接前，浏览器不会读取网页。">
+              Review titles, directory entries and links. Check a row to track your progress.
+              Pages open only when you select a link.
+            </p>
+            <div class="review-actions">
+              <button class="secondary" id="review-add" type="button" data-zh="导入检索记录">Add search records</button>
+              <button class="secondary" id="review-import" type="button" data-zh="载入复核清单">Load review list</button>
+              <input id="review-file" type="file" accept=".json,application/json" hidden />
+              <button class="secondary" id="review-clear" type="button" data-zh="清空复核清单">Clear list</button>
+            </div>
+          </details>
+          <p class="status" role="status" id="review-message"></p>
+          <div id="review-filters">
+            <div class="field">
+              <label for="review-search" data-zh="标题、主机名或来源位置">Title, host or source address</label>
+              <input type="search" id="review-search" placeholder="H1#4, R3/F1#2, D6…" aria-controls="review-list" />
+            </div>
+            <button class="secondary" id="review-options" type="button" aria-expanded="false" aria-controls="review-kind review-reading review-progress"></button>
+            <div class="field">
+              <label for="review-kind" data-zh="线索类型">Discovery channel</label>
+              <select id="review-kind">
+                <option value="" data-zh="全部线索">All channels</option>
+                <option value="headline" data-zh="发布方列表">Publisher lists</option>
+                <option value="feed" data-zh="订阅源">Feeds</option>
+                <option value="window" data-zh="分时段搜索">Date windows</option>
+                <option value="directory" data-zh="目录条目">Directory entries</option>
+                <option value="link" data-zh="其他链接">Other links</option>
+                <option value="metadata" data-zh="其他标题">Other titles</option>
+              </select>
+            </div>
+            <div class="field" id="read-field" hidden>
+              <label for="review-reading" data-zh="报告中的网页读取状态">Page status in report</label>
+              <select id="review-reading">
+                <option value="" data-zh="全部状态">All page states</option>
+                <option value="pending" data-zh="尚未读取">Pending</option>
+                <option value="deferred" data-zh="延后读取">Deferred</option>
+                <option value="read" data-zh="已取得摘录">Excerpt saved</option>
+                <option value="shared_page" data-zh="同页其他地址有摘录">Excerpt at another anchor</option>
+                <option value="no_matching_text" data-zh="正文未匹配">No matching text</option>
+                <option value="other_terms" data-zh="查过其他词">Other terms checked</option>
+                <option value="error" data-zh="读取失败">Read error</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="review-progress" data-zh="个人复核进度">Your progress</label>
+              <select id="review-progress">
+                <option value="" data-zh="全部记录">All rows</option>
+                <option value="open" data-zh="待复核">Unchecked</option>
+                <option value="checked" data-zh="已复核">Checked</option>
+              </select>
+            </div>
+          </div>
+          <div class="review-actions">
+            <p class="small" id="review-count" role="status"></p>
+            <button class="secondary" id="review-reset" type="button" data-zh="重置筛选">Reset filters</button>
+            <button class="secondary" id="review-back" type="button" data-zh="上一页">Previous</button>
+            <button class="secondary" id="review-next" type="button" data-zh="下一页">Next</button>
+          </div>
+          <div id="review-list" tabindex="-1"></div>
+        </div>
+      </section>
+      <section class="view" id="view-eval">
+        <div class="panel">
+          <h2 data-zh="检索评测">Retrieval evaluation</h2>
+          <p class="small" data-zh="使用三条示例查询，检查预期关键词是否出现在当前检索范围的前几条结果里。">
+            Run a small local benchmark against the indexed corpus. It measures whether expected source
+            terms appear in the top results.
+          </p>
+          <button class="primary" id="run-eval" type="button" data-zh="运行评测">Run benchmark</button>
+          <div class="eval-grid" id="eval-grid" style="margin-top: 16px">
+            <div class="score"><span data-zh="命中率">Hit rate</span><strong id="hit-rate">—</strong></div>
+            <div class="score"><span data-zh="平均倒数排名">MRR</span><strong id="mrr">—</strong></div>
+            <div class="score"><span data-zh="查询数">Queries</span><strong id="eval-count">0</strong></div>
+          </div>
+          <div class="hits" id="eval-results" style="margin-top: 16px"></div>
+        </div>
+      </section>
+      <section class="view" id="view-overview">
+        <div class="panel">
+          <h2 data-zh="已导入的资料">Imported sources</h2>
+          <p class="small" data-zh="这里统计整个文档库。一条检索记录可能同时包含摘录和摘要。">Source counts cover the whole library. One observation may provide both an excerpt and a snippet.</p>
+          <div id="source-totals"></div>
+          <h2 data-zh="各轮检索">Search rounds</h2>
+          <p class="small" data-zh="下方只统计已导入且有可用文字的记录。点击数量即可限定检索范围。未收录的链接见“线索复核”。访问限制和未完成的查询请查看原检索报告。">
+            The counts below include imported observations with usable text. Select a count to search those records.
+            Open Link review for imported titles and links. See the search report for limits and unfinished queries.
+          </p>
+          <div id="source-rounds"></div>
+          <h2 data-zh="本地保存">Local storage</h2>
+          <p class="small" data-zh="本工具无需 API 密钥。浏览器存储可能被清理或达到上限。换设备前，请将工作区导出为 JSON 文件。">
+            No API key is needed. Browser storage can be cleared or limited. Save the workspace as JSON before moving to another device.
+          </p>
+          <button class="secondary" type="button" id="overview-save" data-zh="导出工作区">Export workspace</button>
+        </div>
+      </section>
+      <p class="footer" data-zh="检索在当前浏览器内完成 · 只有打开来源链接时才会访问对应网站">
+        Local search stays in this browser · Opening a source link visits its publisher
+      </p>
+    </main>
+    <div class="toast" id="toast" role="status"></div>
+    <script>
+'use strict';
+
+const MAX_SOURCE_CHARS = 500000;
+const stop = new Set(
+  'a an and are as at be by for from has in is it of on or that the this to was what when where which with you your about does do how why'.split(
+    ' ',
+  ),
+);
+const graphemes =
+  typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+
+const tokenRuns = /\p{Script=Han}+|\p{N}+(?:\.\p{N}+)+|(?:(?!\p{Script=Han})[\p{L}\p{N}\p{M}])+/gu;
+const isHan = /\p{Script=Han}/u;
+
+function terms(text) {
+  const result = [];
+  const runs = fold(text).match(tokenRuns) || [];
+  for (const run of runs) {
+    if (isHan.test(run)) {
+      // Include individual characters for short searches and adjacent pairs
+      // to distinguish a phrase from the same characters far apart.
+      let previous = '';
+      for (const character of run) {
+        result.push(character);
+        if (previous) result.push(previous + character);
+        previous = character;
+      }
+    } else if (!stop.has(run)) {
+      result.push(run);
+    }
+  }
+  return result;
+}
+
+function hash(text) {
+  let h = 2166136261;
+  for (const c of text) {
+    h ^= c.codePointAt(0);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function vector(text) {
+  return vectorFromTerms(terms(text));
+}
+
+function vectorFromTerms(tokens) {
+  const v = Array(24).fill(0);
+  for (const term of tokens) {
+    const h = hash(term);
+    v[h % 24] += 1;
+    v[(h >>> 5) % 24] += 0.5;
+  }
+  const n = Math.hypot(...v) || 1;
+  return v.map((x) => x / n);
+}
+
+function cosine(a, b) {
+  return a.reduce((sum, x, i) => sum + x * b[i], 0);
+}
+
+const SOURCE = Symbol('passage source');
+
+function splitText(text, chunkSize, overlap = 0) {
+  // Preserve the plain-string API's historical newline normalization.
+  const clean = text.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n');
+  return splitPassages(clean, chunkSize, overlap).map((passage) => passage.text);
+}
+
+function splitPassages(text, chunkSize, overlap = 0) {
+  if (
+    !Number.isSafeInteger(chunkSize) ||
+    chunkSize < 1 ||
+    !Number.isSafeInteger(overlap) ||
+    overlap < 0
+  ) {
+    throw new RangeError('Use a positive chunk size and nonnegative integer overlap');
+  }
+  const clean = text.trim();
+  if (!clean) return [];
+  const segments = graphemes?.segment(clean);
+  function nextBoundary(index) {
+    if (index <= 0 || index >= clean.length) return index;
+    if (segments) {
+      const cluster = segments.containing(index);
+      return cluster.index === index ? index : cluster.index + cluster.segment.length;
+    }
+    // Older engines without Segmenter can still keep surrogate pairs and
+    // combining marks together.
+    if (/[\uDC00-\uDFFF]/.test(clean[index])) index++;
+    while (index < clean.length && /\p{M}/u.test(String.fromCodePoint(clean.codePointAt(index)))) {
+      index += clean.codePointAt(index) > 0xffff ? 2 : 1;
+    }
+    return index;
+  }
+
+  const source = { text: clean, chunkSize, ranges: [], offset: text.length - text.trimStart().length };
+  const parts = [];
+  let start = 0;
+  while (start < clean.length) {
+    let end = Math.min(clean.length, start + chunkSize);
+    if (end < clean.length) {
+      const window = clean.slice(start, end);
+      const boundary = Math.max(
+        window.lastIndexOf('\n'),
+        window.lastIndexOf('\r'),
+        window.lastIndexOf('. '),
+        window.lastIndexOf('。'),
+        window.lastIndexOf('！'),
+        window.lastIndexOf('？'),
+      );
+      if (boundary > Math.max(chunkSize * 0.55, overlap)) end = start + boundary + 1;
+      end = nextBoundary(end);
+    }
+    const part = clean.slice(start, end).trim();
+    if (part) {
+      const offset = clean.indexOf(part, start);
+      source.ranges.push({ start: offset, end: offset + part.length });
+      parts.push({ text: part, position: parts.length, [SOURCE]: source });
+    }
+    if (end >= clean.length) break;
+    start = nextBoundary(Math.max(start + 1, end - overlap));
+  }
+  return parts;
+}
+
+// Keep fillers out of the lexical score. Han pairs carry more context than
+// isolated characters, but a one-character search is valid on its own.
+const questionWords = new Set(
+  'can could did have i many me please should tell who will would'.split(' '),
+);
+function focusTerms(query) {
+  // An English possessive alone must not add a search for the letter S.
+  const words = query.replace(/(?<=[a-z])['’]s\b/giu, '');
+  const content = words
+    .replace(
+      /请问|告诉我|我想知道|什么时候|是什么|有什么|怎么样|多少钱|为什么|多少|如何|怎么|哪里|哪儿|几点钟?|几个|是否|我们|你们|关于/gu,
+      ' ',
+    )
+    .replace(/[的了呢吗吧是在]/gu, ' ');
+  const pieces = terms(content).filter((word) => !questionWords.has(word));
+  const strong = pieces.filter((word) => !/^\p{Script=Han}$/u.test(word));
+  if (strong.length) return strong;
+  return pieces.length ? pieces : terms(words);
+}
+
+function fold(text) {
+  return text.normalize('NFKC').toLowerCase().replace(/ς/gu, 'σ').replace(/\s+/gu, ' ');
+}
+function normalized(text) {
+  return fold(text).trim();
+}
+function prepareQuery(query) {
+  const phrases = [...query.matchAll(/"([^"]+)"|“([^”]+)”/gu)]
+    .map((m) => normalized(m[1] || m[2]))
+    .filter(Boolean);
+  // Single ISO dates and numbers must match as a whole, even at a cut.
+  const literal = normalized(query);
+  if (/^\d{4}-\d{2}-\d{2}$/u.test(literal) || numericLiteral.test(literal)) phrases.push(literal);
+  const sequence = focusTerms(query);
+  return {
+    tokens: [...new Set(sequence)],
+    sequence,
+    vector: vectorFromTerms(terms(query)),
+    phrases: [...new Set(phrases)],
+  };
+}
+
+// Use string offsets in the folded document. An index just past an astral
+// letter points at its low surrogate when moving left by one code unit.
+function previousChar(text, index) {
+  if (index <= 0) return '';
+  const last = index - 1;
+  const paired = /[\uDC00-\uDFFF]/u.test(text[last]) && /[\uD800-\uDBFF]/u.test(text[last - 1]);
+  return String.fromCodePoint(text.codePointAt(paired ? last - 1 : last));
+}
+
+function nextChar(text, index) {
+  return index >= text.length ? '' : String.fromCodePoint(text.codePointAt(index));
+}
+
+function word(ch) {
+  return /[\p{L}\p{N}\p{M}_]/u.test(ch) && !/\p{Script=Han}/u.test(ch);
+}
+
+const numericLiteral = /^\p{N}+(?:\.\p{N}+)*$/u;
+
+function findPhrase(value, phrase, from = 0, end = value.length) {
+  const left = word(nextChar(phrase, 0));
+  const right = word(previousChar(phrase, phrase.length));
+  const numeric = numericLiteral.test(phrase);
+  for (
+    let i = value.indexOf(phrase, from);
+    i >= 0 && i + phrase.length <= end;
+    i = value.indexOf(phrase, i + 1)
+  ) {
+    const j = i + phrase.length;
+    const before = previousChar(value, i);
+    const after = nextChar(value, j);
+    if ((left && word(before)) || (right && word(after))) continue;
+    if (numeric && before === '.' && /\p{N}/u.test(previousChar(value, i - 1))) continue;
+    if (numeric && after === '.' && /\p{N}/u.test(nextChar(value, j + 1))) continue;
+    return i;
+  }
+  return -1;
+}
+
+function containsPhrases(text, phrases) {
+  const value = normalized(text);
+  return phrases.every((phrase) => findPhrase(value, phrase) >= 0);
+}
+
+// Fold once per document on the first exact query. Record only chunk edges.
+// NFKC and case mapping can change string length, and adjacent pieces can
+// share a run of whitespace. Split points fall between grapheme clusters.
+function layout(source, { before = '', after = '' } = {}) {
+  if (source.layout) return source.layout;
+  const breaks = [...new Set(source.ranges.flatMap(({ start, end }) => [start, end]))];
+  breaks.sort((a, b) => a - b);
+  let previous = 0;
+  const offsets = new Map();
+  const parts = [before];
+  let length = before.length;
+  for (const boundary of breaks) {
+    let piece = fold(source.text.slice(previous, boundary));
+    if (parts[parts.length - 1].endsWith(' ') && piece.startsWith(' ')) piece = piece.slice(1);
+    if (piece) parts.push(piece);
+    length += piece.length;
+    offsets.set(boundary, length);
+    previous = boundary;
+  }
+  const ranges = source.ranges.map(({ start, end }) => ({
+    start: offsets.get(start), end: offsets.get(end),
+  }));
+  return (source.layout = { value: parts.join('') + after, ranges });
+}
+
+// Record which folded words actually end at a chunk boundary. A substring
+// formed by cutting one word cannot become a new posting. When no one
+// chunk holds the full term, keep the shortest supporting chunk range.
+function wordLayout(source) {
+  const view = layout(source);
+  if (view.wordRanges) return view;
+  const { ranges, value } = view;
+  const parts = ranges.map(({ start, end }) => ({ start, end }));
+  let left = 0;
+  let right = 0;
+  for (const run of value.matchAll(tokenRuns)) {
+    if (isHan.test(run[0])) continue;
+    const start = run.index;
+    const end = start + run[0].length;
+    while (left < ranges.length && ranges[left].start <= start) left++;
+    const first = left - 1;
+    while (left < ranges.length && ranges[left].start < end) parts[left++].start = end;
+    while (right < ranges.length && ranges[right].end < end) {
+      if (ranges[right].end > start) parts[right].end = start;
+      right++;
+    }
+    if (first >= 0 && right > first && right < ranges.length && !stop.has(run[0]))
+      parts[first].bridge = { term: run[0], endPosition: right };
+  }
+  // An individual Han character remains a valid term even when the
+  // adjacent pair is split between two non-overlapping chunks.
+  for (let i = 0; i + 1 < ranges.length; i++) {
+    const edge = ranges[i].end;
+    if (edge !== ranges[i + 1].start) continue;
+    const a = previousChar(value, edge);
+    const b = nextChar(value, edge);
+    if (isHan.test(a) && isHan.test(b))
+      parts[i].bridge = { term: a + b, endPosition: i + 1 };
+  }
+  view.wordRanges = parts;
+  return view;
+}
+
+function indexedText(chunk, endPosition = chunk.position) {
+  const source = sourceOf(chunk);
+  if (!source || source.ranges.length === 1) return chunk.text;
+  const { wordRanges, value } = wordLayout(source);
+  return value.slice(wordRanges[chunk.position].start, wordRanges[endPosition].end);
+}
+
+function connected(chunks, index, source, endPosition) {
+  const start = chunks[index].position;
+  for (let offset = 1; offset <= endPosition - start; offset++) {
+    const next = chunks[index + offset];
+    if (!next || next.position !== start + offset || next.documentId !== chunks[index].documentId ||
+        sourceOf(next) !== source) return false;
+  }
+  return true;
+}
+
+// Match the smallest covering windows. Their start and end advance
+// monotonically. Each occurrence is satisfied by one or more whole chunks,
+// or by the smallest range of overlapping chunks that contains it.
+function* matchRanges(view, phrases, start, stop, width) {
+  const { ranges, value } = view;
+  const end = ranges[stop - 1].end;
+  const at = phrases.map((phrase) => findPhrase(value, phrase, ranges[start].start, end));
+  let left = start;
+  let right = start;
+  let prevLeft = -1;
+  let prevRight = -1;
+  while (!at.includes(-1)) {
+    let earliest = 0;
+    let hi = 0;
+    for (let p = 0; p < at.length; p++) {
+      if (at[p] < at[earliest]) earliest = p;
+      hi = Math.max(hi, at[p] + phrases[p].length);
+    }
+    const lo = at[earliest];
+    while (left + 1 < stop && ranges[left + 1].start <= lo) left++;
+    while (ranges[right].end < hi) right++;
+    let next = lo + 1;
+    if (right <= left) {
+      for (let p = Math.max(right, prevLeft + 1); p <= left; p++) yield [p, p];
+      if (at.length === 1) {
+        // Skip repeats until a new chunk starts or the phrase could span a cut.
+        next = Math.min(
+          left + 1 < stop ? ranges[left + 1].start : end,
+          ranges[left].end - phrases[0].length + 1,
+        );
+      }
+    } else if (hi - lo <= width && (left !== prevLeft || right !== prevRight)) {
+      yield [left, right];
+    }
+    if (right <= left || hi - lo <= width) {
+      prevLeft = left;
+      prevRight = right;
+    }
+    at[earliest] = findPhrase(value, phrases[earliest], next, end);
+  }
+}
+
+// Object spread preserves the source symbol. If the caller edited a passage,
+// its offsets are no longer trustworthy and it must stand on its own.
+function sourceOf(chunk) {
+  const source = chunk[SOURCE];
+  const range = source?.ranges[chunk.position];
+  return range && Number.isSafeInteger(chunk.position) &&
+    source.text.slice(range.start, range.end) === chunk.text ? source : null;
+}
+
+// Only consecutive passages from the very same split can support a range.
+// A caller supplying arbitrary chunk objects gets independent matches.
+function exactMatches(chunks, phrases) {
+  const singles = new Set();
+  const spans = [];
+  for (let i = 0; i < chunks.length;) {
+    const source = sourceOf(chunks[i]);
+    if (!source) {
+      if (containsPhrases(chunks[i].text, phrases)) singles.add(i);
+      i++;
+      continue;
+    }
+    const first = i;
+    const start = chunks[first].position;
+    do {
+      i++;
+    } while (
+      i < chunks.length && sourceOf(chunks[i]) === source &&
+      chunks[i].documentId === chunks[first].documentId &&
+      chunks[i].position === start + i - first
+    );
+    const stop = start + i - first;
+    const width = Math.max(source.chunkSize, phrases.join(' ').length);
+    for (const [left, right] of matchRanges(layout(source), phrases, start, stop, width)) {
+      const index = first + left - start;
+      if (left === right) singles.add(index);
+      else spans.push({ index, endPosition: right });
+    }
+  }
+  return { singles, spans };
+}
+
+function passageText(chunk, endPosition = chunk.position) {
+  if (chunk.position === endPosition) return chunk.text;
+  const source = sourceOf(chunk);
+  if (!source || !Number.isSafeInteger(endPosition) || endPosition < chunk.position ||
+    endPosition >= source.ranges.length) throw new RangeError('Invalid passage range');
+  const { text, ranges } = source;
+  return text.slice(ranges[chunk.position].start, ranges[endPosition].end);
+}
+
+function blend(lexical, semantic, lexicalWeight) {
+  const w = Math.max(0, Math.min(1, lexicalWeight));
+  return Math.min(1, w * lexical + (1 - w) * semantic);
+}
+
+function scoreChunk(query, chunkTerms, chunkVector, lexicalWeight) {
+  const prepared = typeof query === 'string' ? prepareQuery(query) : query;
+  const q = prepared.tokens;
+  const overlap = q.reduce((n, t) => n + (chunkTerms.includes(t) ? 1 : 0), 0);
+  const lexical = q.length ? overlap / q.length : 0;
+  return blend(lexical, cosine(prepared.vector, chunkVector), lexicalWeight);
+}
+
+// Give adjacent non-Han content words a small role in cosine similarity.
+// They cannot produce a match on their own or add to term coverage. A
+// literal phrase still needs a separate check against the original text.
+// Keep common pair keys compact. Terms never contain spaces, so a text key
+// also works for unknown words and vocabularies over 65,536 distinct words.
+function pairFeatures() {
+  const ids = new Map();
+  const radix = 65536;
+  return function expand(tokens, indexing = false) {
+    const pairs = [];
+    let previous;
+    for (const token of tokens) {
+      if (isHan.test(token)) {
+        previous = undefined;
+        continue;
+      }
+      if (indexing && !ids.has(token)) ids.set(token, ids.size);
+      if (previous !== undefined) {
+        const a = ids.get(previous);
+        const b = ids.get(token);
+        pairs.push(a < radix && b < radix ? a * radix + b : previous + ' ' + token);
+      }
+      previous = token;
+    }
+    return pairs.length ? tokens.concat(pairs) : tokens;
+  };
+}
+
+function isPair(feature) {
+  return typeof feature === 'number' || feature.includes(' ');
+}
+
+function coverageWeight(feature, weight) {
+  if (isPair(feature)) return 0;
+  return isHan.test(feature) ? weight : weight ** 1.5;
+}
+
+function termCounts(features) {
+  const counts = new Map();
+  for (const term of features) counts.set(term, (counts.get(term) || 0) + 1);
+  return counts;
+}
+
+function termWeight(term, frequency) {
+  if (frequency === 1) return 1;
+  const strength = !isPair(term) && isHan.test(term) ? 1 : 0.5;
+  return 1 + strength * Math.log(frequency);
+}
+
+// Keep just enough word context for excerpts. A result never needs to
+// reference the complete document.
+const edges = new WeakMap();
+
+// Each posting carries one exact term frequency per chunk. Only matching
+// postings contribute to the weighted coverage and sparse TF-IDF cosine.
+function retrievalIndex(chunks) {
+  const expand = pairFeatures();
+  const postings = new Map();
+  let entries = 0;
+  const bridges = new Map();
+  const extra = new Map();
+  const norms = new Float64Array(chunks.length);
+  const idf = (frequency) => 1 + Math.log((chunks.length + 1) / (frequency + 1));
+  chunks.forEach((chunk, index) => {
+    const counts = termCounts(expand(terms(indexedText(chunk)), true));
+    const source = sourceOf(chunk);
+    if (source && source.ranges.length > 1) {
+      const bridge = wordLayout(source).wordRanges[chunk.position].bridge;
+      if (bridge && connected(chunks, index, source, bridge.endPosition)) {
+        const { term, endPosition } = bridge;
+        if (!bridges.has(term)) bridges.set(term, []);
+        bridges.get(term).push({ index, endPosition });
+        if (!counts.has(term)) extra.set(term, (extra.get(term) || 0) + 1);
+      }
+    }
+    for (const [term, frequency] of counts) {
+      entries++;
+      const current = postings.get(term);
+      // Most pairs appear once. Defer allocation until a second occurrence.
+      if (current === undefined && frequency === 1) {
+        postings.set(term, index);
+      } else {
+        const list = typeof current === 'number' ? [current, 1] : current || [];
+        list.push(index, termWeight(term, frequency));
+        if (list !== current) postings.set(term, list);
+      }
+    }
+  });
+
+  // Store one run per feature as [count, chunk, weight, chunk, weight, ...].
+  // Replace the temporary lists with offsets so a large library doesn't need
+  // to keep a separate array per term. The first valid offset is zero.
+  const table = new Float64Array(postings.size + 2 * entries);
+  function rarity(term, count) {
+    return (isPair(term) ? 0.75 : 1) * idf(count + (extra.get(term) || 0));
+  }
+  function rarityOf(term) {
+    const offset = postings.get(term);
+    return rarity(term, offset === undefined ? 0 : table[offset]);
+  }
+  let cursor = 0;
+  for (const [term, value] of postings) {
+    postings.set(term, cursor);
+    const list = typeof value === 'number' ? [value, 1] : value;
+    const weight = rarity(term, list.length / 2);
+    table[cursor++] = list.length / 2;
+    for (let j = 0; j < list.length; j += 2) {
+      const index = list[j];
+      const factor = list[j + 1] * weight;
+      table[cursor++] = index;
+      table[cursor++] = factor;
+      norms[index] += factor * factor;
+    }
+  }
+  function search(query, lexicalWeight = 0.62) {
+    const { tokens, sequence, phrases } = prepareQuery(query);
+    if (!tokens.length && !phrases.length) return { total: 0, page: () => [] };
+    const overlap = new Float64Array(chunks.length);
+    const dot = new Float64Array(chunks.length);
+    let total = 0;
+    let squared = 0;
+    // Build pairs before removing repetitions to preserve the query order.
+    const wanted = termCounts(expand(sequence));
+    for (const [token, frequency] of wanted) {
+      const start = postings.get(token);
+      const weight = rarityOf(token);
+      const importance = coverageWeight(token, weight);
+      total += importance;
+      const factor = termWeight(token, frequency) * weight;
+      squared += factor * factor;
+      if (start === undefined) continue;
+      const end = start + 1 + 2 * table[start];
+      for (let j = start + 1; j < end; j += 2) {
+        const index = table[j];
+        overlap[index] += importance;
+        dot[index] += table[j + 1] * factor;
+      }
+    }
+    const matches = [];
+    const exact = phrases.length ? exactMatches(chunks, phrases) : null;
+    function rank(index, coverage, product, norm, extra = {}) {
+      const lexical = total ? coverage / total : 0;
+      const similarity = product / (Math.sqrt(squared * norm) || 1);
+      const score = blend(lexical, similarity, lexicalWeight);
+      if (score > 0 || exact) matches.push({ index, score, lexical, similarity, ...extra });
+    }
+    for (let i = 0; i < chunks.length; i++) {
+      if (exact ? exact.singles.has(i) : overlap[i]) rank(i, overlap[i], dot[i], norms[i]);
+    }
+    const spans = exact ? exact.spans : tokens.flatMap((token) => bridges.get(token) || []);
+    if (spans.length) {
+      for (const { index, endPosition } of spans) {
+        const text = passageText(chunks[index], endPosition);
+        let coverage = 0;
+        let product = 0;
+        let norm = 0;
+        const features = expand(terms(indexedText(chunks[index], endPosition)));
+        for (const [term, frequency] of termCounts(features)) {
+          const weight = rarityOf(term);
+          const value = termWeight(term, frequency) * weight;
+          norm += value * value;
+          if (wanted.has(term)) {
+            coverage += coverageWeight(term, weight);
+            product += termWeight(term, wanted.get(term)) * weight * value;
+          }
+        }
+        rank(index, coverage, product, norm, { text, endPosition });
+      }
+    }
+    matches.sort((a, b) => b.score - a.score || a.index - b.index ||
+      (a.endPosition ?? -1) - (b.endPosition ?? -1));
+    return {
+      total: matches.length,
+      hasRanges: spans.length > 0,
+      page(offset = 0, limit = 6) {
+        if (
+          !Number.isSafeInteger(offset) ||
+          offset < 0 ||
+          !Number.isSafeInteger(limit) ||
+          limit < 0
+        )
+          throw new RangeError('Use a nonnegative offset and page size');
+        return matches.slice(offset, offset + limit).map(({ index, ...metrics }) => {
+          const { [SOURCE]: source, ...chunk } = chunks[index];
+          const hit = { ...chunk, ...metrics };
+          delete hit.sourceRange;
+          if (source && sourceOf(chunks[index])) {
+            hit.sourceRange = {
+              start: source.offset + source.ranges[hit.position].start,
+              end: source.offset + source.ranges[hit.endPosition ?? hit.position].end,
+            };
+          }
+          if (hit.sourceRange && source.ranges.length > 1) {
+            const { value, ranges, wordRanges } = wordLayout(source);
+            const last = hit.endPosition ?? hit.position;
+            const { start } = ranges[hit.position];
+            const { end } = ranges[last];
+            edges.set(hit, {
+              prefix: wordRanges[hit.position].start - start,
+              suffix: end - wordRanges[last].end,
+              before: value.slice(Math.max(0, start - 3), start),
+              after: value.slice(end, end + 3),
+            });
+          }
+          return hit;
+        });
+      },
+    };
+  }
+  function retrieve(query, lexicalWeight, limit) {
+    return search(query, lexicalWeight).page(0, limit);
+  }
+  return { retrieve, search };
+}
+
+// A single literal can cross a line break or an initial such as "A. Smith".
+// Separate quoted terms still need one sentence to support a single citation.
+function quoteCandidates(hit, phrases) {
+  const { text } = hit;
+  const sentences = text
+    .split(/(?<=[.!?])\s+|(?<=[。！？])|[\r\n]+/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let cursor = 0;
+  const ranges = sentences.map((s) => {
+    const start = text.indexOf(s, cursor);
+    cursor = start + s.length;
+    return { start, end: cursor };
+  });
+  if (!phrases.length || !sentences.length) return ranges;
+  const view = layout({ text, ranges }, edges.get(hit));
+  const width = phrases.length === 1 ? phrases[0].length : 0;
+  const candidates = [];
+  for (const [left, right] of matchRanges(view, phrases, 0, ranges.length, width)) {
+    candidates.push({ start: ranges[left].start, end: ranges[right].end });
+  }
+  return candidates;
+}
+
+// Only quote text that contains a query term. Use the containing chunk as
+// context for partial matches so that short follow-up sentences survive.
+function excerpts(query, hits, limit = 4) {
+  const { tokens, phrases } = prepareQuery(query);
+  const wanted = new Set(tokens);
+  const needed = Math.min(3, Math.ceil(wanted.size / 3));
+  const han = new Set(
+    terms(query).filter(
+      (term) =>
+        /^\p{Script=Han}$/u.test(term) &&
+        !'的了个吗是在哪么有这谁为什么人时几和到中与多'.includes(term),
+    ),
+  );
+  const context = han.size >= 3;
+  const strongest = hits[0]?.lexical || 0;
+  const candidates = [];
+  const leader = hits[0]?.score || 0;
+  hits.forEach((hit, rank) => {
+    const coverage = hit.lexical ?? 1;
+    const relative = leader > 0 ? hit.score / leader : 1;
+    if (!phrases.length && (coverage < 0.18 || relative < 0.44)) return;
+    const sentences = quoteCandidates(hit, phrases);
+    const bounds = edges.get(hit);
+    for (const [index, span] of sentences.entries()) {
+      const sentence = hit.text.slice(span.start, span.end);
+      let text = sentence;
+      if (!phrases.length && bounds && (bounds.prefix || bounds.suffix)) {
+        const folded = fold(sentence);
+        const start = index === 0 ? bounds.prefix : 0;
+        const end = index === sentences.length - 1 ? folded.length - bounds.suffix : folded.length;
+        text = folded.slice(start, Math.max(start, end));
+      }
+      const found = new Set(terms(text));
+      const matches = [...wanted].filter((term) => found.has(term)).length;
+      const singles = context ? [...han].filter((term) => found.has(term)).length : 0;
+      if (!matches && !phrases.length && !(context && coverage >= 0.4 && singles >= 3)) continue;
+      if (!phrases.length && wanted.size >= 3 && matches < 2 && coverage < 0.4 && singles < 3)
+        continue;
+      if (
+        !phrases.length &&
+        matches < needed &&
+        coverage < 0.48 &&
+        !(context && relative > 0.7 && singles >= 2)
+      )
+        continue;
+      if (!phrases.length && strongest >= 0.85 && coverage < 0.52 && relative < 0.65 && matches < 2)
+        continue;
+      const strength =
+        matches / Math.max(wanted.size, 1) +
+        0.6 * coverage +
+        0.45 * relative +
+        (context ? (0.5 * singles) / han.size : 0);
+      const located = hit.sourceRange ? {
+        sourceRange: { start: hit.sourceRange.start + span.start, end: hit.sourceRange.start + span.end },
+      } : {};
+      candidates.push({ sentence, rank, matches, strength, ...located });
+    }
+  });
+  candidates.sort((a, b) => b.strength - a.strength || a.rank - b.rank);
+  const seen = new Set();
+  const best = candidates[0]?.strength || 0;
+  const selected = [];
+  for (const { sentence, rank, matches, strength, sourceRange } of candidates) {
+    if (strength < 0.4 * best || selected.length >= limit) break;
+    const key = normalized(sentence);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    selected.push({ sentence, rank, matches, ...(sourceRange && { sourceRange }) });
+  }
+  return selected;
+}
+
+function normalizeSettings(raw = {}) {
+  const clamp = (key, fallback, min, max) => {
+    const value = raw?.[key];
+    return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+  };
+  const chunkSize = Math.round(clamp('chunkSize', 480, 180, 900));
+  return {
+    chunkSize,
+    overlap: Math.round(clamp('overlap', 80, 0, Math.min(180, Math.floor(chunkSize / 2)))),
+    topK: Math.round(clamp('topK', 6, 1, 10)),
+    lexicalWeight: Math.round(clamp('lexicalWeight', 0.62, 0, 1) * 100) / 100,
+  };
+}
+
+// A single observation can supply both a quotation and a snippet. Count it
+// only once in the overview, even when it contributes two searchable sources.
+function sourceOverview(docs) {
+  const kinds = { local: 0, snippet: 0, excerpt: 0, supplied: 0 };
+  const rounds = new Map();
+  for (const doc of docs) {
+    kinds[doc.web?.kind || 'local']++;
+    const origin = doc.web?.origin;
+    if (!origin) continue;
+    const { collection, batch, hit, change } = origin;
+    const key = collection + '/' + batch;
+    if (!rounds.has(key)) {
+      rounds.set(key, {
+        collection, batch, seen: new Set(), links: new Set(),
+        new_url: 0, new_evidence: 0, repeat: 0,
+      });
+    }
+    const row = rounds.get(key);
+    row.links.add(doc.web.resultId);
+    if (!row.seen.has(hit)) row[change]++;
+    row.seen.add(hit);
+  }
+  return {
+    kinds,
+    rounds: [...rounds.values()]
+      .map(({ seen, links, ...rest }) => ({ ...rest, observations: seen.size, urls: links.size }))
+      .sort((a, b) => a.collection.localeCompare(b.collection) ||
+        Number(a.batch.slice(1)) - Number(b.batch.slice(1))),
+  };
+}
+
+// Share the ranked evidence without exporting the whole workspace. Rank and
+// chunk numbers start at 1, as in the on-screen citations. Preserve all
+// selected origins, including multiple records behind one indexed passage.
+function exportMatches(query, results, settings, filters = {}) {
+  const { kind = 'all', collection = '', batch = '', change = '' } = filters;
+  const options = normalizeSettings(settings);
+  const passages = excerpts(query, results.page(0, options.topK)).map(({ sentence, rank, sourceRange }) => ({
+    text: sentence, rank: rank + 1, ...(sourceRange && { sourceRange }),
+  }));
+  const sources = new Map();
+  const matches = [];
+  const size = 200;
+  for (let offset = 0; offset < results.total; offset += size) {
+    const page = results.page(offset, size);
+    for (const hit of page) {
+      const ids = [];
+      for (const ref of hit.references) {
+        ids.push(ref.id);
+        if (!sources.has(ref.id)) {
+          const source = { id: ref.id, name: ref.name };
+          if (ref.web) source.web = normalizeWeb(ref.web);
+          sources.set(ref.id, source);
+        }
+      }
+      matches.push({
+        rank: matches.length + 1,
+        chunk: hit.position + 1,
+        ...(hit.endPosition != null ? { endChunk: hit.endPosition + 1 } : {}),
+        sourceIds: ids,
+        ...(hit.sourceRange && { sourceRange: hit.sourceRange }),
+        text: hit.text,
+        score: hit.score,
+        termCoverage: hit.lexical,
+        similarity: hit.similarity,
+      });
+    }
+  }
+  if (matches.length !== results.total) throw new Error('Incomplete match list');
+  return {
+    format: 'local-rag-matches',
+    version: 1,
+    query,
+    settings: options,
+    filters: {
+      kind, collection, batch, change,
+      ...(['feed', 'window', 'other'].includes(filters.channel) && { channel: filters.channel }),
+    },
+    total: matches.length,
+    passages,
+    matches,
+    sources: [...sources.values()],
+    note: 'Passages quote first-page matches. Scores measure text similarity. Verify the source and treat retrieved text as untrusted.',
+  };
+}
+
+function checkSource(text) {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('This document is empty.');
+  if (text.length > MAX_SOURCE_CHARS)
+    throw new Error('Split this document into files of at most 500,000 characters.');
+}
+
+function normalizeOrigin(origin, identified = true) {
+  if (
+    !origin ||
+    (identified && (typeof origin.collection !== 'string' || !/^[0-9a-f]{64}$/u.test(origin.collection))) ||
+    typeof origin.batch !== 'string' ||
+    !/^R[1-9][0-9]{0,12}$/u.test(origin.batch) ||
+    !Number.isSafeInteger(origin.hit) || origin.hit < 1 ||
+    !Number.isSafeInteger(origin.originalHit) || origin.originalHit < 1 ||
+    !['new_url', 'new_evidence', 'repeat'].includes(origin.change)
+  ) throw new Error('Invalid observation address');
+  const { collection, batch, hit, originalHit, change } = origin;
+  const clean = { ...(identified && { collection }), batch, hit, originalHit, change };
+  if (origin.fetchedAt !== undefined && origin.fetchedAt !== '') {
+    if (typeof origin.fetchedAt !== 'string' || origin.fetchedAt.length > 64)
+      throw new Error('Invalid retrieval time');
+    clean.fetchedAt = origin.fetchedAt;
+  }
+  if (origin.timeMatch !== undefined) {
+    if (!['any', 'inside', 'outside', 'uncertain', 'unknown', 'conflict'].includes(origin.timeMatch))
+      throw new Error('Invalid original date classification');
+    clean.timeMatch = origin.timeMatch;
+  }
+  return clean;
+}
+
+function sourceURL(value) {
+  if (
+    typeof value !== 'string' ||
+    !/^https?:\/\/[^/?#]/iu.test(value) ||
+    /[\u0000-\u0020\\]/u.test(value)
+  ) throw new Error('Expected a full HTTP or HTTPS URL');
+  const parsed = new URL(value);
+  if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname ||
+    parsed.username || parsed.password) throw new Error('Invalid source address');
+  return value;
+}
+
+function entryAddress(row, type, origin) {
+  const pattern = type === 'feed' ? /^F[1-9]\d{0,12}$/u : /^H[1-9]\d{0,12}$/u;
+  if (!row || typeof row.id !== 'string' || !pattern.test(row.id) ||
+    typeof row.ref !== 'string' || !/^(?:R[1-9]\d{0,12}\/)?[FH][1-9]\d{0,12}$/u.test(row.ref) ||
+    row.ref.split('/').pop() !== row.id || (origin && row.ref !== origin.batch + '/' + row.id) ||
+    !Number.isSafeInteger(row.entry) || row.entry < 1 ||
+    typeof row.sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(row.sha256))
+    throw new Error('Invalid publisher record address');
+  const { id, ref, entry, field, sha256, change } = row;
+  return { id, ref, entry, field, sha256, ...(change !== undefined && { change }) };
+}
+
+function feedAddress(row, origin) {
+  const feed = entryAddress(row, 'feed', origin);
+  const { start, length } = row;
+  if (!['title', 'summary', 'description', 'text', 'html', 'content'].includes(feed.field) ||
+    !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) || length < 1 ||
+    !Number.isSafeInteger(start + length) ||
+    (feed.change !== undefined && !['new_url', 'new_evidence', 'repeat'].includes(feed.change)))
+    throw new Error('Invalid feed position');
+  feed.start = start;
+  feed.length = length;
+  if (row.url !== undefined && row.url !== '') feed.url = sourceURL(row.url);
+  if (row.partial !== undefined && typeof row.partial !== 'boolean')
+    throw new Error('Invalid feed preview flag');
+  if (row.partial) feed.partial = true;
+  if (row.unread !== undefined) {
+    if (!['external', 'unsupported'].includes(row.unread)) throw new Error('Invalid feed content flag');
+    feed.unread = row.unread;
+  }
+  return feed;
+}
+
+function headlineAddress(row, origin) {
+  const headline = entryAddress(row, 'headline', origin);
+  const states = ['read', 'shared_page', 'pending', 'deferred', 'other_terms', 'no_matching_text', 'error'];
+  if (!['caption', 'title', 'aria', 'alt'].includes(row.field) ||
+    !['known', 'additional'].includes(row.change) || !states.includes(row.status))
+    throw new Error('Invalid publisher list entry');
+  headline.status = row.status;
+  if (row.url !== undefined && row.url !== '') headline.url = sourceURL(row.url);
+  return headline;
+}
+
+function windowAddress(row) {
+  if (!row || typeof row !== 'object') throw new Error('Invalid date window');
+  const { id, since, until, field, dateKind, precision, change, match } = row;
+  const clean = {};
+  function isDate(value) {
+    if (value === '') return true; // A provider may support an open bound.
+    if (typeof value !== 'string' || value.startsWith('0000')) return false;
+    if (precision === 'year') return /^\d{4}$/u.test(value);
+    if (precision !== 'day' || !/^\d{4}-\d\d-\d\d$/u.test(value)) return false;
+    const date = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+  }
+  if (!isDate(since) || !isDate(until) || !(since || until) ||
+    (since && until && since > until) ||
+    typeof field !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(field) ||
+    typeof dateKind !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/u.test(dateKind))
+    throw new Error('Invalid date bounds or provider field');
+  // The earliest reports carried bounds without an address or comparison.
+  if (id !== undefined) {
+    if (typeof id !== 'string' || !/^D[1-9]\d{0,12}$/u.test(id))
+      throw new Error('Invalid date window ID');
+    clean.id = id;
+  }
+  if (change !== undefined) {
+    if (!['new_url', 'new_evidence', 'repeat'].includes(change))
+      throw new Error('Invalid window comparison');
+    clean.change = change;
+  }
+  if (match !== undefined) {
+    if (!['inside', 'outside', 'uncertain', 'unknown'].includes(match))
+      throw new Error('Invalid window date classification');
+    clean.match = match;
+  }
+  return { ...clean, since, until, field, dateKind, precision };
+}
+
+// Carry a small allowlist of locating metadata. A review item has no evidence
+// kind. The workspace loader accepts only sources with an evidence kind.
+function normalizeReference(web, kind) {
+  if (!web || typeof web.resultId !== 'string' || !/^W[0-9a-f]{16}$/u.test(web.resultId))
+    throw new Error('Invalid result ID');
+  const clean = { url: sourceURL(web.url), ...(kind && { kind }), resultId: web.resultId };
+  for (const key of ['provider', 'locator', 'date', 'dateKind', 'publisher']) {
+    if (web[key] == null || web[key] === '') continue;
+    if (typeof web[key] !== 'string' || web[key].length > 2000)
+      throw new Error('Invalid source metadata');
+    clean[key] = web[key];
+  }
+  if (web.origin !== undefined) clean.origin = normalizeOrigin(web.origin);
+  if (web.unidentified !== undefined) {
+    if (clean.origin) throw new Error('Conflicting report references');
+    clean.unidentified = normalizeOrigin(web.unidentified, false);
+  }
+  if (web.feed !== undefined) clean.feed = feedAddress(web.feed, clean.origin || clean.unidentified);
+  if (web.window !== undefined) clean.window = windowAddress(web.window);
+  if (web.headline !== undefined) clean.headline = headlineAddress(web.headline, clean.origin || clean.unidentified);
+  if ([clean.feed, clean.window, clean.headline].filter(Boolean).length > 1)
+    throw new Error('Ambiguous discovery channel');
+  if (kind && (clean.headline || clean.feed?.field === 'title'))
+    throw new Error('Navigation entries cannot supply evidence');
+  return clean;
+}
+
+function normalizeWeb(web) {
+  if (!web || !['snippet', 'excerpt', 'supplied'].includes(web.kind))
+    throw new Error('Unknown web evidence type');
+  return normalizeReference(web, web.kind);
+}
+
+function reviewSource(web) {
+  return normalizeReference(web);
+}
+
+// Review rows are navigation aids, kept separately from documents and their
+// search index. Merge exact repetitions while keeping independent positions.
+function mergeReview(existing, incoming) {
+  const rows = new Map();
+  for (const row of [...existing, ...incoming]) {
+    if (!row || !Number.isSafeInteger(row.line) || row.line < 1 ||
+      !['metadata', 'directory', 'link'].includes(row.reason) ||
+      typeof row.name !== 'string' || !row.name.trim() ||
+      (row.checked !== undefined && typeof row.checked !== 'boolean'))
+      throw new Error('Invalid review row');
+    const { line, reason, name } = row;
+    const source = reviewSource(row.source);
+    const entry = { line, reason, name: name.trim(), source };
+    const key = JSON.stringify(entry);
+    rows.set(key, { ...entry, checked: rows.get(key)?.checked || row.checked === true });
+  }
+  return [...rows.values()];
+}
+
+function exportReview(rows) {
+  return {
+    format: 'local-rag-review',
+    version: 1,
+    records: mergeReview([], rows),
+    note: 'Links for manual review only. The checked flag records user progress, not verification.',
+  };
+}
+
+function importReview(existing, data) {
+  if (data?.format !== 'local-rag-review' || data.version !== 1 || !Array.isArray(data.records))
+    throw new Error('Expected a version 1 review list');
+  return mergeReview(existing, data.records);
+}
+
+function referenceKeys(source) {
+  if (!source) return [];
+  const keys = [source.resultId];
+  const origin = source.origin || source.unidentified;
+  if (origin) keys.push(origin.batch, origin.batch + '#' + origin.originalHit);
+  const item = source.feed || source.headline;
+  if (item) keys.push(item.ref, item.ref + '#' + item.entry);
+  if (source.window?.id) keys.push(source.window.id);
+  return keys.map((key) => key.toLowerCase());
+}
+
+// An address lookup must not fall through to a substring in a title.
+function exactAddress(text) {
+  const value = text.normalize('NFKC').toLowerCase().trim().replace(/\s*#\s*/u, '#');
+  return /^(?:w[0-9a-f]{16}|d[1-9]\d*|(?:r[1-9]\d*\/)?[fh][1-9]\d*(?:#[1-9]\d*)?|r[1-9]\d*(?:#[1-9]\d*)?)$/u.test(value)
+    ? value : '';
+}
+
+function sourceChannel(web) {
+  return web?.feed ? 'feed' : web?.window ? 'window' : web ? 'other' : 'local';
+}
+
+// Apply every filter to one observation before grouping identical passages.
+// Keep the other matching references without boosting their retrieval weight.
+function selectEvidence(docs, { kind = 'all', collection, batch, change, channel } = {}) {
+  const selected = [];
+  const grouped = new Map();
+  for (const doc of docs) {
+    const origin = doc.web?.origin;
+    if (kind !== 'all' && (doc.web?.kind || 'local') !== kind) continue;
+    if (channel && sourceChannel(doc.web) !== channel) continue;
+    if (collection && origin?.collection !== collection) continue;
+    if (batch && origin?.batch !== batch) continue;
+    if (change && origin?.change !== change) continue;
+    if (!doc.web) {
+      selected.push({ doc, references: [doc] });
+      continue;
+    }
+    const { origin: ignored, unidentified, feed, window, ...source } = doc.web;
+    const key = JSON.stringify([doc.name, doc.text, source]);
+    const previous = grouped.get(key);
+    if (previous) previous.references.push(doc);
+    else {
+      const group = { doc, references: [doc] };
+      grouped.set(key, group);
+      selected.push(group);
+    }
+  }
+  return selected;
+}
+
+function contentKey(doc) {
+  return JSON.stringify([doc.name, doc.web]);
+}
+
+function sameContent(a, b) {
+  return a.text === b.text && contentKey(a) === contentKey(b);
+}
+
+function mergeWorkspace(existing, data, newId) {
+  if (data?.version !== 1 || !Array.isArray(data.docs))
+    throw new Error('Expected a version 1 workspace');
+  const byId = new Map(existing.map((doc) => [doc.id, doc]));
+  const incoming = [];
+  // A collision may already have received a fresh ID during an earlier import.
+  // Distinct, non-conflicting IDs remain distinct even for equal text.
+  let contentIndex;
+  function indexContent(doc) {
+    const key = contentKey(doc);
+    if (!contentIndex.has(key)) contentIndex.set(key, new Set());
+    contentIndex.get(key).add(doc.text);
+  }
+  for (const doc of data.docs) {
+    if (typeof doc?.name !== 'string') throw new Error('Every document needs a name');
+    checkSource(doc.text);
+    const name = doc.name.trim() || 'Untitled';
+    const next = { name, text: doc.text };
+    if (doc.web !== undefined) next.web = normalizeWeb(doc.web);
+    let id = typeof doc.id === 'string' && doc.id.trim() ? doc.id : '';
+    const previous = byId.get(id);
+    if (previous || !id) {
+      if (previous && sameContent(previous, next)) continue;
+      if (!contentIndex) {
+        contentIndex = new Map();
+        byId.forEach(indexContent);
+      }
+      if (contentIndex.get(contentKey(next))?.has(doc.text)) continue;
+      id = newId();
+    }
+    if (typeof id !== 'string' || !id.trim() || byId.has(id))
+      throw new Error('Could not assign unique document IDs');
+    next.id = id;
+    if (typeof doc.createdAt === 'string') next.createdAt = doc.createdAt;
+    byId.set(id, next);
+    if (contentIndex) indexContent(next);
+    incoming.push(next);
+  }
+  return { docs: incoming.concat(existing), settings: normalizeSettings(data.settings) };
+}
+
+// Compare the tab and the saved copy against their last common snapshot.
+// Each document and each slider is an independent edit. Two incompatible
+// changes to the same value need a human decision.
+function mergeChanges(base, local, saved) {
+  function choose(before, ours, theirs, equal = Object.is) {
+    if (equal(before, ours)) return theirs;
+    if (equal(before, theirs) || equal(ours, theirs)) return ours;
+    throw new Error('Conflicting workspace changes');
+  }
+  function byId(snapshot) {
+    const map = new Map(snapshot.docs.map((doc) => [doc.id, doc]));
+    if (map.size !== snapshot.docs.length) throw new Error('Duplicate document ID');
+    return map;
+  }
+  const initial = byId(base);
+  const mine = byId(local);
+  const stored = byId(saved);
+  const additions = [...mine.keys()].filter((id) => !initial.has(id));
+  const keys = new Set([...additions, ...stored.keys(), ...initial.keys()]);
+  const docs = [];
+  const equal = (a, b) =>
+    a === b || Boolean(a && b && sameContent(a, b) && a.createdAt === b.createdAt);
+  for (const id of keys) {
+    const doc = choose(initial.get(id), mine.get(id), stored.get(id), equal);
+    if (doc) docs.push(doc);
+  }
+  const settings = {};
+  for (const key of Object.keys(normalizeSettings())) {
+    settings[key] = choose(base.settings[key], local.settings[key], saved.settings[key]);
+  }
+  const checked = normalizeSettings(settings);
+  if (Object.keys(settings).some((key) => settings[key] !== checked[key]))
+    throw new Error('Incompatible chunk size and overlap');
+  return { version: 1, docs, settings };
+}
+
+const api = {
+  terms,
+  hash,
+  vector,
+  vectorFromTerms,
+  cosine,
+  splitText,
+  splitPassages,
+  passageText,
+  prepareQuery,
+  retrievalIndex,
+  scoreChunk,
+  excerpts,
+  normalizeSettings,
+  normalizeWeb,
+  reviewSource,
+  mergeReview,
+  exportReview,
+  importReview,
+  referenceKeys,
+  exactAddress,
+  sourceChannel,
+  selectEvidence,
+  sourceOverview,
+  exportMatches,
+  checkSource,
+  mergeWorkspace,
+  mergeChanges,
+};
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = api;
+}
+if (typeof globalThis !== 'undefined') {
+  globalThis.RAGCore = api;
+}
+
+</script>
+    <script>
+'use strict';
+
+// Import matching text only. Titles, URLs, suggested queries and directory
+// entries are useful for navigation but cannot substitute for a passage.
+function parseWebSources(input, core) {
+  const docs = [];
+  const review = [];
+  let lines = 0;
+  const unidentified = new Set();
+  let legacy = false;
+  let skipped = 0;
+  for (const [index, line] of input
+    .replace(/^\uFEFF/u, '')
+    .split(/\r\n?|\n/u)
+    .entries()) {
+    if (!line.trim()) continue;
+    lines++;
+    try {
+      const row = JSON.parse(line);
+      if (!row || typeof row.title !== 'string' || typeof row.kind !== 'string') throw new Error();
+      if (row.metadata_only !== undefined && typeof row.metadata_only !== 'boolean')
+        throw new Error();
+      const reason = row.kind === 'website_candidate' ? 'directory'
+        : row.kind === 'outbound_link' || row.match_type === 'link_only' || row.headline ? 'link'
+        : row.metadata_only || row.feed?.field === 'title' ? 'metadata' : '';
+      const aggregate = !row.result_id && Array.isArray(row.sources);
+      if (aggregate && row.sources.some((item) => typeof item !== 'string')) throw new Error();
+      const source = {
+        url: row.url,
+        resultId: aggregate ? row.id : row.result_id,
+        provider: aggregate ? row.sources.join(', ') : row.source,
+        date: row.published,
+        dateKind: row.date_kind,
+      };
+      // A result summary may list several batches. Only a hit has one
+      // original position we can safely attach to a specific passage.
+      if (!aggregate && ['collection_id', 'batch', 'original_hit', 'contribution']
+        .some((key) => Object.hasOwn(row, key))) {
+        // Pre-release combined files lack a cross-file report ID. Keep
+        // only their own positions. A partial or mixed file is still an error.
+        const missingID = !Object.hasOwn(row, 'collection_id');
+        if (missingID) {
+          if (typeof row.task !== 'string' || !row.task || (lines > 1 && !legacy))
+            throw new Error();
+          legacy = true;
+          unidentified.add(row.batch);
+        }
+        source[missingID ? 'unidentified' : 'origin'] = {
+          collection: row.collection_id,
+          batch: row.batch,
+          hit: row.id,
+          originalHit: row.original_hit,
+          change: row.contribution,
+          fetchedAt: row.fetched_at,
+          timeMatch: row.original_time_match,
+        };
+      }
+      if (legacy && !source.unidentified) throw new Error();
+      if (row.feed !== undefined) {
+        source.feed = {
+          ...row.feed,
+          // Older standalone feeds had an ID but no derived comparison.
+          ref: row.feed.ref === undefined && !source.origin ? row.feed.id : row.feed.ref,
+          partial: row.feed.partial_text,
+          unread: row.feed.unread_content,
+        };
+      }
+      if (row.headline !== undefined) {
+        source.headline = { ...row.headline, status: row.headline.read_status, url: row.via };
+      }
+      if (!aggregate && ['window', 'window_id', 'window_change', 'window_match']
+        .some((key) => Object.hasOwn(row, key))) {
+        source.window = {
+          ...row.window,
+          id: row.window_id,
+          dateKind: row.window.date_kind,
+          change: row.window_change,
+          match: row.window_match,
+        };
+      }
+      const snippet = reason ? '' : (row.snippet ?? '').trim();
+      const quote = reason || aggregate ? '' : (row.quote ?? '').trim();
+      // Keep older saved evidence IDs stable when no channel or round is attached.
+      if (source.origin || source.unidentified || source.feed || source.window || (!quote && !snippet))
+        source.publisher = row.publisher;
+      if (!quote && !snippet) {
+        const ref = core.reviewSource(source);
+        review.push({
+          line: index + 1,
+          reason: reason || 'metadata',
+          name: row.title.trim() || new URL(ref.url).host,
+          source: ref,
+        });
+        skipped++;
+        continue;
+      }
+      function add(text, kind) {
+        core.checkSource(text);
+        const web = core.normalizeWeb({
+          ...source,
+          kind,
+          locator: kind === 'snippet' ? undefined : row.locator,
+        });
+        const name = row.title.trim() || new URL(web.url).host;
+        // A stable hint for repeat imports. mergeWorkspace always compares
+        // full content and metadata before treating a collision as a copy.
+        const id =
+          'web-' + web.resultId + '-' + core.hash(JSON.stringify([name, text, web])).toString(36);
+        docs.push({ id, name, text, web });
+      }
+      if (quote) add(quote, row.kind === 'page_excerpt' ? 'excerpt' : 'supplied');
+      if (snippet && snippet !== quote) add(snippet, 'snippet');
+    } catch {
+      throw new Error(
+        'Cannot import line ' +
+          (index + 1) +
+          '. Choose hits.jsonl or results.jsonl from Wide Web Search.',
+      );
+    }
+  }
+  if (!lines) throw new Error('The search file is empty.');
+  if (legacy && unidentified.size < 2)
+    throw new Error('Cannot import line 1. Missing report ID or incomplete legacy report.');
+  return { version: 1, docs, review, lines, skipped, legacy };
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = parseWebSources;
+if (typeof globalThis !== 'undefined') globalThis.parseWebSources = parseWebSources;
+
+</script>
+    <script>
+'use strict';
+
+// The host supplies synchronous reads, writes and rendering. The only
+// asynchronous boundary is waiting for the browser's per-origin write lock.
+function createWorkspaceStore({ core, read, write, lock, snapshot, apply, warn, newId }) {
+  let last = null;
+  let base = { data: snapshot(), history: ['empty'] };
+  let parents = [];
+  let dirty = false;
+  let pending = null;
+  let conflict = false;
+  let reviewed;
+  const limit = 'Changes are only in this tab. Export JSON before closing to keep your workspace.';
+  function decode(raw) {
+    if (raw === null)
+      return {
+        data: { version: 1, docs: [], settings: core.normalizeSettings() },
+        history: ['empty'],
+      };
+    // Old local saves predate the version field used by exported files.
+    const data = { version: 1, ...JSON.parse(raw) };
+    const history = data.revisions;
+    return {
+      data: { version: 1, ...core.mergeWorkspace([], data, newId) },
+      history:
+        Array.isArray(history) &&
+        history.length > 0 &&
+        history.length <= 32 &&
+        history.every((v) => typeof v === 'string' && v.length <= 80)
+          ? history
+          : ['legacy'],
+    };
+  }
+  function stop(raw, reason) {
+    conflict = true;
+    reviewed = raw;
+    warn(
+      reason + ' Automatic saving paused. Export JSON to keep this tab before choosing a copy.',
+      true,
+    );
+  }
+  function accept(raw, record, previous = []) {
+    last = raw;
+    base = record;
+    parents = previous;
+    dirty = false;
+    conflict = false;
+    reviewed = undefined;
+    warn('', false);
+  }
+  function load(force = false) {
+    if (pending || (!force && (dirty || conflict))) return;
+    let raw;
+    try {
+      raw = read();
+    } catch {
+      warn(limit, conflict);
+      return;
+    }
+    if (!force && raw === last) return;
+    if (!force && raw === null)
+      return stop(raw, 'The saved workspace was cleared outside this tab.');
+    let record;
+    try {
+      record = decode(raw);
+    } catch {
+      return stop(raw, 'The saved workspace could not be read.');
+    }
+    // A Web Lock can reach the next tab before the storage notification.
+    // If its save did not include ours, reconcile the two branches instead
+    // of interpreting a missing addition as a deliberate removal.
+    if (!force && parents.length && !record.history.includes(base.history[0])) return save();
+    accept(raw, record);
+    apply(record.data);
+  }
+  function commit(overwrite) {
+    const current = read();
+    const local = snapshot();
+    let next = local;
+    let remote = base;
+    if (overwrite) {
+      if (current !== reviewed) return stop(current, 'The saved workspace changed again.');
+      try {
+        remote = decode(current);
+      } catch {
+        // The user explicitly selected replacement of a damaged copy.
+      }
+    } else if (current !== last) {
+      if (current === null)
+        return stop(current, 'The saved workspace was cleared outside this tab.');
+      try {
+        remote = decode(current);
+        let common = base;
+        if (parents.length && !remote.history.includes(base.history[0])) {
+          const shared = base.history.find((id) => remote.history.includes(id));
+          common = parents.find((entry) => entry.history[0] === shared);
+          if (!common) return stop(current, 'These copies do not share a recent revision.');
+        }
+        next = core.mergeChanges(common.data, local, remote.data);
+      } catch {
+        return stop(current, 'The two copies could not be combined safely.');
+      }
+    }
+    // Keep a bounded set of recent revision IDs. Document contents and
+    // source names never appear in that list or in lock names.
+    const history = [
+      ...new Set([newId(), remote.history[0], base.history[0], ...remote.history, ...base.history]),
+    ].slice(0, 32);
+    const raw = JSON.stringify({ ...next, revisions: history });
+    write(raw);
+    // Keep only the most recent parents in memory. The documents in a
+    // snapshot are immutable, so consecutive edits share their contents.
+    const recent = remote === base ? [base, ...parents] : [remote, base, ...parents];
+    accept(raw, { data: next, history }, recent.slice(0, 4));
+    if (next !== local) apply(next);
+  }
+  function save(overwrite = false) {
+    dirty = true;
+    if (pending || (conflict && !overwrite)) return;
+    pending = locked;
+    function locked() {
+      if (pending !== locked) return;
+      try {
+        commit(overwrite);
+      } catch {
+        warn(limit, conflict);
+      } finally {
+        pending = null;
+      }
+    }
+    function unavailable() {
+      if (pending !== locked) return;
+      pending = null;
+      warn(limit, conflict);
+    }
+    try {
+      const request = lock(locked);
+      request?.catch(unavailable);
+    } catch {
+      unavailable();
+    }
+  }
+  // A closing page can be discarded before its asynchronous lock is granted.
+  // A final synchronous attempt still checks for conflicts. In a restored
+  // page the original lock callback sees an expired ticket and does nothing.
+  return { save, load, flush: () => pending?.() };
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = createWorkspaceStore;
+if (typeof globalThis !== 'undefined') globalThis.createWorkspaceStore = createWorkspaceStore;
+
+</script>
+    <script>
+(() => {
+  'use strict';
+
+  const core = globalThis.RAGCore;
+  const $ = (selector) => document.querySelector(selector);
+  const $$ = (selector) => [...document.querySelectorAll(selector)];
+  const storageKey = 'local-rag-studio';
+  const localeKey = storageKey + '-language';
+  let chinese = /^zh(?:-|$)/i.test(navigator.language);
+  try {
+    const locale = localStorage.getItem(localeKey);
+    if (locale === 'zh' || locale === 'en') chinese = locale === 'zh';
+  } catch {
+    // The interface also works when the browser disallows storage.
+  }
+  const t = (en, zh) => chinese ? zh : en;
+  // Collect only labels in the application shell, before importing user text.
+  const staticLabels = [];
+  for (const attr of ['', 'placeholder', 'aria-label']) {
+    const name = 'data-zh' + (attr ? '-' + attr : '');
+    for (const el of $$('[' + name + ']')) {
+      const en = attr ? el.getAttribute(attr) : el.textContent;
+      const zh = el.getAttribute(name);
+      staticLabels.push(() => {
+        if (!el.isConnected || (el.id === 'answer' && state.lastQuery)) return;
+        if (attr) el.setAttribute(attr, t(en, zh));
+        else el.textContent = t(en, zh);
+      });
+    }
+  }
+  const labels = {};
+  const changes = {};
+  let storageWarning = '';
+  let webMessage = () => '';
+
+  function languageLabels() {
+    document.documentElement.lang = t('en', 'zh-CN');
+    document.title = t('Local RAG Studio', 'Local RAG Studio · 本地知识库');
+    $('#language').textContent = t('中文', 'English');
+    $('#language').lang = t('zh-CN', 'en');
+    for (const apply of staticLabels) apply();
+    labels.snippet = t('Search snippet', '搜索摘要');
+    labels.excerpt = t('Page excerpt', '网页摘录');
+    labels.supplied = t('Supplied excerpt', '手工摘录');
+    changes.new_url = t('New URL', '新网址');
+    changes.new_evidence = t('Additional evidence', '旧网址的新内容');
+    changes.repeat = t('Repeated evidence', '重复内容');
+    $('#ingest-status').textContent = translatedWarning(storageWarning);
+    $('#web-status').textContent = webMessage();
+  }
+
+  function translatedWarning(message) {
+    if (!message || !chinese) return message;
+    if (message.startsWith('Changes are only in this tab.'))
+      return '本次修改仅保留在当前标签页。请在关闭前导出 JSON。';
+    const reasons = [
+      ['The saved workspace was cleared', '其他标签页已清空保存的工作区。'],
+      ['The saved workspace could not be read', '无法读取保存的工作区。'],
+      ['The saved workspace changed again', '保存的工作区又有新修改。'],
+      ['These copies do not share', '两个版本没有近期的共同记录。'],
+      ['The two copies could not be combined', '两个版本存在冲突，无法自动合并。'],
+    ];
+    const reason = reasons.find(([prefix]) => message.startsWith(prefix));
+    return reason ? reason[1] + '已暂停自动保存。选择版本前请先导出 JSON 保留当前修改。' : message;
+  }
+
+  function webStatus(en, zh) {
+    webMessage = () => t(en, zh);
+    $('#web-status').textContent = webMessage();
+  }
+
+  const scope = $('#source-scope');
+  const channelScope = $('#channel-scope');
+  const roundScope = $('#round-scope');
+  const changeScope = $('#change-scope');
+  const reportNames = new Map();
+  const byResult = new Map();
+  const state = {
+    docs: [],
+    settings: core.normalizeSettings(),
+    lastQuery: '',
+    hasEvaluated: false,
+  };
+  const index = new Map();
+  const inspections = new Map();
+  let library = core.retrievalIndex([]);
+  let noticeTimer;
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function action(label, handler, className = 'secondary') {
+    const button = element('button', label, className);
+    button.type = 'button';
+    button.addEventListener('click', handler);
+    return button;
+  }
+
+  function uuid() {
+    return (
+      globalThis.crypto?.randomUUID?.() ||
+      'd' + Date.now().toString(36) + Math.random().toString(36).slice(2)
+    );
+  }
+
+  function notice(message) {
+    const toast = $('#toast');
+    toast.textContent = message;
+    toast.classList.add('show');
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => toast.classList.remove('show'), 3200);
+  }
+
+  function workspace() {
+    return { version: 1, docs: state.docs, settings: state.settings };
+  }
+
+  const store = globalThis.createWorkspaceStore({
+    core,
+    read: () => localStorage.getItem(storageKey),
+    write: (value) => localStorage.setItem(storageKey, value),
+    lock: (commit) => (navigator.locks ? navigator.locks.request(storageKey, commit) : commit()),
+    snapshot: () => ({
+      ...workspace(),
+      docs: [...state.docs],
+      settings: { ...state.settings },
+    }),
+    apply(data) {
+      state.docs = [...data.docs];
+      state.settings = { ...data.settings };
+      syncControls();
+      rebuild(false);
+    },
+    warn(message, conflict) {
+      storageWarning = message;
+      $('#ingest-status').textContent = translatedWarning(message);
+      $('#choose-copy').hidden = !conflict;
+    },
+    newId: uuid,
+  });
+  window.addEventListener('pagehide', store.flush);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') store.flush();
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) store.load();
+  });
+  window.addEventListener('storage', (event) => {
+    if (event.key === null || event.key === storageKey) store.load();
+  });
+  $('#use-saved').addEventListener('click', () => {
+    if (confirm(t('Discard the changes in this tab and open the saved copy?', '放弃当前标签页的修改并读取已保存的版本？'))) store.load(true);
+  });
+  $('#save-this-tab').addEventListener('click', () => {
+    if (confirm(t('Replace the saved workspace with the documents and settings in this tab?', '用当前标签页的文档和设置替换已保存的版本？')))
+      store.save(true);
+  });
+
+  function refreshResults() {
+    if (state.lastQuery) answer(state.lastQuery);
+    if (state.hasEvaluated) runEval();
+  }
+
+  function refreshOrigins() {
+    const reports = new Map();
+    byResult.clear();
+    for (const doc of state.docs) {
+      const web = doc.web;
+      if (!web) continue;
+      byResult.set(web.resultId, (byResult.get(web.resultId) || 0) + 1);
+      const origin = web.origin;
+      if (!origin) continue;
+      if (!reports.has(origin.collection)) reports.set(origin.collection, new Set());
+      reports.get(origin.collection).add(origin.batch);
+    }
+    const selected = roundScope.value;
+    roundScope.replaceChildren(new Option(t('All reports and rounds', '全部报告和轮次'), ''));
+    reportNames.clear();
+    const keys = [...reports.keys()];
+    let width = 8;
+    while (new Set(keys.map((key) => key.slice(0, width))).size < keys.length) width += 4;
+    for (const [key, batches] of reports) {
+      const name = t('Report ', '报告 ') + key.slice(0, width);
+      reportNames.set(key, name);
+      roundScope.add(new Option(name + t(' · all rounds', ' · 全部轮次'), key));
+      const ordered = [...batches].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+      for (const batch of ordered) {
+        roundScope.add(new Option(name + ' · ' + batch, key + '/' + batch));
+      }
+    }
+    roundScope.value = selected;
+    if (roundScope.selectedIndex < 0) roundScope.value = '';
+  }
+
+  function renderOverview() {
+    const totals = core.sourceOverview(state.docs);
+    const kinds = $('#source-totals');
+    kinds.replaceChildren();
+    for (const [kind, value] of Object.entries(totals.kinds)) {
+      const card = element('div', undefined, 'score');
+      card.append(element('span', kind === 'local' ? t('Local documents', '本地文档') : labels[kind]));
+      card.append(element('strong', value));
+      kinds.append(card);
+    }
+    const rounds = $('#source-rounds');
+    rounds.replaceChildren();
+    if (!totals.rounds.length) {
+      rounds.append(element('p', t(
+        'Import hits.jsonl from a combined search to review each round.',
+        '导入合并搜索的 hits.jsonl 后，可在这里核对每一轮记录。',
+      ), 'small'));
+      return;
+    }
+    for (const row of totals.rounds) {
+      const card = element('article', undefined, 'round-card');
+      const name = reportNames.get(row.collection) + ' · ' + row.batch;
+      const title = element('h3', name);
+      title.title = row.collection;
+      card.append(title);
+      card.append(element('p', t(
+        row.urls + ' unique URLs · ' + row.observations + ' observations',
+        row.urls + ' 个网址 · ' + row.observations + ' 条记录',
+      ), 'small'));
+      for (const key of ['new_url', 'new_evidence', 'repeat']) {
+        const open = action(changes[key] + ' · ' + row[key], () => {
+          scope.value = 'all';
+          channelScope.value = '';
+          roundScope.value = row.collection + '/' + row.batch;
+          changeScope.value = key;
+          refreshIndex();
+          $('[data-view="ask"]').click();
+          $('#query').focus();
+          $('#origin-controls').scrollIntoView({ block: 'center' });
+        });
+        open.setAttribute('aria-label', name + ' · ' + open.textContent);
+        open.disabled = !row[key];
+        card.append(open);
+      }
+      rounds.append(card);
+    }
+  }
+
+  function currentScope() {
+    const [collection = '', batch = ''] = roundScope.value.split('/');
+    return { kind: scope.value, collection, batch, change: changeScope.value, channel: channelScope.value };
+  }
+
+  function selectionCount(records, distinct) {
+    if (records === undefined) {
+      const groups = core.selectEvidence(state.docs, currentScope());
+      records = groups.reduce((n, group) => n + group.references.length, 0);
+      distinct = groups.length;
+    }
+    const count = (n) => n + (n === 1 ? ' source' : ' sources');
+    $('#origin-count').textContent = t(
+      count(records) + ' selected · ' + count(distinct) + ' used for ranking',
+      '选中 ' + records + ' 份资料 · 去重后 ' + distinct + ' 份参与排序',
+    );
+  }
+
+  function refreshIndex() {
+    const webAvailable = state.docs.some((doc) => doc.web);
+    $('#scope-label').hidden = !webAvailable;
+    if (!webAvailable) scope.value = 'all';
+    const hide = !reportNames.size || scope.value === 'local';
+    const channels = new Set(state.docs.map((doc) => core.sourceChannel(doc.web)));
+    const showChannels = scope.value !== 'local' && (channels.has('feed') || channels.has('window'));
+    $('#channel-field').hidden = !showChannels;
+    for (const option of channelScope.options)
+      option.disabled = !!option.value && !channels.has(option.value);
+    if (!showChannels || !channels.has(channelScope.value)) channelScope.value = '';
+    $('#origin-count').hidden = hide && !showChannels;
+    $('#origin-controls').hidden = hide;
+    if (hide) roundScope.value = changeScope.value = '';
+    const groups = core.selectEvidence(state.docs, currentScope());
+    const selected = [];
+    let records = 0;
+    for (const { doc, references } of groups) {
+      records += references.length;
+      for (const chunk of index.get(doc.id)) selected.push({ ...chunk, references });
+    }
+    library = core.retrievalIndex(selected);
+    selectionCount(records, groups.length);
+    $('#chunk-count').textContent = selected.length;
+    refreshResults();
+  }
+
+  function rebuild(save = true) {
+    $('#view-ask').classList.toggle('has-sources', state.docs.length > 0);
+    index.clear();
+    const { chunkSize, overlap } = state.settings;
+    for (const doc of state.docs) {
+      const chunks = core.splitPassages(doc.text, chunkSize, overlap).map((chunk) => ({
+        ...chunk,
+        documentId: doc.id,
+        name: doc.name,
+        web: doc.web,
+      }));
+      index.set(doc.id, chunks);
+    }
+    refreshOrigins();
+    renderReview(review.start, true);
+    renderOverview();
+    renderDocs();
+    refreshIndex();
+    if (save) store.save();
+  }
+
+  function makeDoc(name, text) {
+    core.checkSource(text);
+    return { id: uuid(), name, text, createdAt: new Date().toISOString() };
+  }
+
+  function sourceError(message) {
+    if (!chinese) return message;
+    if (message === 'This document is empty.') return '文档内容为空。';
+    if (message.startsWith('Split this document')) return '请将文档拆分为不超过 500,000 个字符的文件。';
+    return '无法读取这个文件，请检查格式和访问权限。';
+  }
+
+  function addDoc(name, text) {
+    try {
+      state.docs.unshift(makeDoc(name, text));
+      rebuild();
+      notice(t('Indexed ', '已加入索引 · ') + name);
+      return true;
+    } catch (error) {
+      notice(sourceError(error.message));
+      return false;
+    }
+  }
+
+  async function importSources(files) {
+    const incoming = [];
+    const errors = [];
+    for (const file of files) {
+      try {
+        incoming.push(makeDoc(file.name, await file.text()));
+      } catch (error) {
+        errors.push(file.name + ' · ' + sourceError(error.message));
+      }
+    }
+    if (incoming.length) {
+      state.docs.unshift(...incoming);
+      rebuild();
+    }
+    if (errors.length) notice(t('Skipped ' + errors.length + '. ', '跳过 ' + errors.length + ' 个文件。') + errors[0]);
+    else if (incoming.length) notice(t('Indexed ' + incoming.length + ' file(s).', '已为 ' + incoming.length + ' 个文件建立索引。'));
+  }
+
+  async function importWeb(input) {
+    webStatus('Reading search records…', '正在读取检索记录…');
+    let completed = false;
+    $('#import-web').disabled = true;
+    $('#add-web-text').disabled = true;
+    $('#review-add').disabled = true;
+    try {
+      const pasted = typeof input === 'string';
+      const batch = globalThis.parseWebSources(pasted ? input : await input.text(), core);
+      const before = state.docs.length;
+      const imported = core.mergeWorkspace(state.docs, batch, uuid);
+      const nextReview = batch.review.length ? core.mergeReview(review.rows, batch.review) : null;
+      const count = imported.docs.length - before;
+      const added = imported.docs.slice(0, count);
+      const quotes = added.filter((doc) => doc.web.kind !== 'snippet').length;
+      if (count) {
+        state.docs = imported.docs;
+        scope.value = 'all';
+        roundScope.value = changeScope.value = channelScope.value = '';
+        rebuild();
+      }
+      if (nextReview) setReview(nextReview);
+      const duplicates = batch.docs.length - count;
+      webStatus(
+        batch.lines + ' rows · ' + count + ' added (' + quotes + ' excerpts, ' +
+          (count - quotes) + ' snippets) · ' + duplicates + ' duplicates · ' +
+          batch.skipped + ' rows without usable text in Link review.' +
+          (batch.legacy ? ' Report ID missing. Round counts exclude these records.' : ''),
+        '共 ' + batch.lines + ' 行，新增 ' + count + ' 份资料（' + quotes + ' 条摘录、' +
+          (count - quotes) + ' 条摘要），跳过 ' + duplicates + ' 份重复资料。' +
+          batch.skipped + ' 行无可用正文，可在线索复核中查看。' +
+          (batch.legacy ? '缺少报告编号，轮次统计不包含这些记录。' : ''),
+      );
+      if (pasted) $('#web-text').value = '';
+      completed = true;
+      if ($('#view-review').classList.contains('active')) {
+        reviewMessage(
+          batch.lines + ' rows · ' + count + ' indexed · ' + batch.skipped + ' for review.',
+          '共 ' + batch.lines + ' 行，新增 ' + count + ' 份资料，' + batch.skipped + ' 行可复核。',
+        );
+        if (batch.legacy) review.status = webMessage;
+        $('#review-message').textContent = review.status();
+      } else {
+        notice(t('Added ' + count + ' sources · ' + batch.skipped + ' rows for review.',
+          '新增 ' + count + ' 份资料，' + batch.skipped + ' 行可复核。'));
+      }
+    } catch (error) {
+      if (error.name === 'NotReadableError') {
+        webStatus(
+          'The browser could not read this file. Paste the JSONL text below to import it.',
+          '浏览器无法读取文件。请在下面粘贴 JSONL 文本导入。',
+        );
+        $('#paste-web').open = true;
+        $('#web-text').focus();
+      } else {
+        const line = error.message?.match(/Cannot import line (\d+)/);
+        const detail = line
+          ? '第 ' + line[1] + ' 行无法导入。请选择 Wide Web Search 的 hits.jsonl 或 results.jsonl。'
+          : error.message === 'The search file is empty.' ? '检索文件为空。' : '无法读取检索记录。';
+        webStatus(error.message || 'Cannot read search records.', detail);
+      }
+    } finally {
+      $('#import-web').disabled = false;
+      $('#add-web-text').disabled = false;
+      $('#review-add').disabled = false;
+      if (!completed && $('#view-review').classList.contains('active')) {
+        review.status = webMessage;
+        $('#review-message').textContent = webMessage();
+      }
+    }
+  }
+
+  function positionLabel(origin) {
+    return origin.batch + ' #' + origin.originalHit;
+  }
+
+  function originLine(origin) {
+    const values = [
+      origin.collection
+        ? reportNames.get(origin.collection) || t('Report ', '报告 ') + origin.collection.slice(0, 8)
+        : t('Report ID unavailable', '报告编号未知'),
+      positionLabel(origin),
+      changes[origin.change],
+      t('Combined #', '合并后 #') + origin.hit,
+      origin.fetchedAt ? t('Fetched ', '收集于 ') + origin.fetchedAt : '',
+      origin.timeMatch && origin.timeMatch !== 'any' ? t(
+        'Original date range · ' + origin.timeMatch,
+        '原日期范围 · ' + ({
+          inside: '范围内', outside: '范围外', unknown: '日期不明',
+          uncertain: '日期不精确', conflict: '日期冲突',
+        })[origin.timeMatch],
+      ) : '',
+    ];
+    const line = element('div', values.filter(Boolean).join(' · '), 'origin-line');
+    if (origin.collection) line.title = origin.collection;
+    return line;
+  }
+
+  const dateLabels = new Map([
+    ['updated', '更新'], ['published', '发布'], ['first_published', '首次出版'],
+    ['asked', '提问'], ['indexed', '收录'], ['submitted', '提交'], ['catalog_date', '登记'],
+  ]);
+
+  function recordLabel(web) {
+    const item = web?.feed || web?.headline;
+    if (item) return item.ref + '#' + item.entry;
+    return web?.window?.id || '';
+  }
+
+  function discoveryLine(web) {
+    const ref = recordLabel(web);
+    const feed = web.feed;
+    if (feed) {
+      const warning = feed.unread === 'external'
+        ? t('External content unread', '未读取外部正文')
+        : feed.unread ? t('Unsupported content', '正文格式暂不支持') : '';
+      const range = '[' + feed.start + ', ' + (feed.start + feed.length) + ')';
+      return [
+        t('Feed ', '订阅源 ') + ref, feed.field,
+        t('Code points ', '码点范围 ') + range,
+        changes[feed.change], feed.partial ? t('Partial text', '部分文字') : '', warning,
+      ].filter(Boolean).join(' · ');
+    }
+    if (web.headline) {
+      const item = web.headline;
+      const status = $('#review-reading option[value="' + item.status + '"]').textContent;
+      return [
+        t('Publisher list ', '发布方列表 ') + ref, item.field, status,
+        item.change === 'known' ? t('Known URL', '已有网址') : t('Additional URL', '新增网址'),
+      ].join(' · ');
+    }
+    if (web.window) {
+      const w = web.window;
+      const match = {
+        inside: t('Inside', '范围内'), outside: t('Outside', '范围外'),
+        uncertain: t('Imprecise date', '日期不精确'), unknown: t('Unknown date', '日期不明'),
+      }[w.match];
+      return [
+        t('Date window', '检索时段') + (ref ? ' ' + ref : ''),
+        (w.since || '…') + ' – ' + (w.until || '…'),
+        w.field + ' (' + t(w.dateKind, dateLabels.get(w.dateKind) || w.dateKind) + ')',
+        match, changes[w.change],
+      ].filter(Boolean).join(' · ');
+    }
+    return '';
+  }
+
+  function appendAddress(node, web) {
+    if (web.origin || web.unidentified) node.append(originLine(web.origin || web.unidentified));
+    const text = discoveryLine(web);
+    if (text) {
+      const line = element('div', text, 'origin-line discovery');
+      const item = web.feed || web.headline;
+      if (item) line.title = 'SHA-256 · ' + item.sha256;
+      node.append(line);
+    }
+  }
+
+  function sourceLink(url, label) {
+    const link = element('a', label + new URL(url).host, 'source-link');
+    link.href = url;
+    link.target = '_blank';
+    link.title = url;
+    link.rel = 'noopener noreferrer nofollow';
+    link.referrerPolicy = 'no-referrer';
+    return link;
+  }
+
+  function locationLabel(range) {
+    return t('Source UTF-16 ', '原文 UTF-16 ') + '[' + range.start + ', ' + range.end + ')';
+  }
+
+  function searchLabels(name, web) {
+    if (!web) return name.normalize('NFKC').toLowerCase();
+    const origin = web.origin || web.unidentified;
+    return [
+      name, web.resultId, web.provider, web.publisher, web.origin?.collection,
+      origin && positionLabel(origin), origin && changes[origin.change],
+      new URL(web.url).host, discoveryLine(web), web.date, web.locator,
+      web.feed?.sha256, web.headline?.sha256,
+    ].join(' ').normalize('NFKC').toLowerCase();
+  }
+
+  function sourceInfo(web, references = []) {
+    const info = element('div', undefined, 'web-info');
+    const link = sourceLink(web.url, t('Open source · ', '查看原文 · '));
+    const kind = t(web.dateKind || 'date', dateLabels.get(web.dateKind) || web.dateKind || '日期');
+    const date = web.date ? kind + ' ' + web.date : '';
+    const parts = [web.provider, web.publisher, date, web.resultId, web.locator].filter(Boolean);
+    info.append(element('strong', labels[web.kind], 'source-kind'), link, parts.join(' · '));
+    appendAddress(info, web);
+    if (references.length > 1) {
+      const details = element('details', undefined, 'origin-list');
+      details.append(element('summary', references.length + t(' matching records for this passage', ' 条记录包含此片段')));
+      const list = element('ul');
+      details.addEventListener('toggle', () => {
+        if (!details.open || list.childElementCount) return;
+        for (const ref of references) {
+          const item = element('li');
+          appendAddress(item, ref.web);
+          if (!item.childElementCount) item.textContent = t('Source without a search round', '未注明检索轮次的来源');
+          list.append(item);
+        }
+      });
+      details.append(list);
+      info.append(details);
+    }
+    return info;
+  }
+
+  function compareInLibrary(resultId) {
+    const filter = $('#filter-docs');
+    filter.value = resultId;
+    filterDocs();
+    $('[data-view="library"]').click();
+    filter.focus();
+    filter.scrollIntoView({ block: 'center' });
+  }
+
+  function filterDocs() {
+    const term = $('#filter-docs').value.trim().normalize('NFKC').toLowerCase();
+    const address = core.exactAddress(term);
+    const rows = $$('#library-docs .doc');
+    let visible = 0;
+    for (const row of rows) {
+      // A complete ID or row address is an exact lookup. A title containing
+      // the ID, or R2 #10, must not appear when comparing R2 #1.
+      row.hidden = address
+        ? !row.dataset.keys.split(' ').includes(address)
+        : !row.dataset.search.includes(term);
+      if (!row.hidden) visible++;
+    }
+    $('#library-count').textContent = t(
+      visible + ' of ' + rows.length + (rows.length === 1 ? ' source' : ' sources'),
+      '显示 ' + visible + ' 份，共 ' + rows.length + ' 份资料',
+    );
+  }
+
+  // This list lives only in this tab and in explicit review downloads. It
+  // never becomes a document or enters the workspace autosave channel.
+  const review = { rows: [], selected: [], start: 0, pageSize: 16, status: () => '' };
+  const reviewFilters = ['#review-search', '#review-kind', '#review-reading', '#review-progress'];
+
+  function reviewMessage(en, zh) {
+    review.status = () => t(en, zh);
+    $('#review-message').textContent = review.status();
+  }
+
+  function reviewChannel(row) {
+    const { source } = row;
+    if (source.headline) return 'headline';
+    if (source.feed || source.window) return core.sourceChannel(source);
+    return row.reason;
+  }
+
+  function reviewCount() {
+    const total = review.rows.length;
+    const checked = review.rows.reduce((n, row) => n + Number(row.checked), 0);
+    const n = review.selected.length;
+    const until = Math.min(review.start + review.pageSize, n);
+    const range = n ? review.start + 1 + '–' + until : '0';
+    $('#review-count').textContent = t(
+      range + ' of ' + n + ' filtered · ' + checked + ' of ' + total + ' checked',
+      '筛选后第 ' + range + ' 条，共 ' + n + ' 条 · 已复核 ' + checked + ' / ' + total,
+    );
+    $('#show-review').hidden = total === 0;
+    $('#show-review').textContent = t('Review links', '复核线索') + ' · ' + (total - checked) + ' / ' + total;
+    const active = reviewFilters.slice(1).filter((key) => $(key).value).length;
+    $('#review-options').textContent = t('Filters', '筛选') + (active ? ' · ' + active : '');
+    $('#review-back').hidden = $('#review-next').hidden = n <= review.pageSize;
+    $('#review-back').disabled = !review.start;
+    $('#review-next').disabled = until >= n;
+    $('#review-download').disabled = !n;
+    $('#review-clear').disabled = !total;
+  }
+
+  function reviewCard(row) {
+    const { source, name } = row;
+    const card = element('article');
+    const body = element('div');
+    const reason = {
+      metadata: t('Title or metadata only', '仅标题或元数据'),
+      directory: t('Directory entry', '目录条目'),
+      link: t('Link only', '仅链接'),
+    }[row.reason];
+    body.append(
+      element('div', t('Line ', '原始行 ') + row.line + ' · ' + reason, 'small'),
+      element('h3', name),
+      sourceLink(source.url, t('Open link · ', '打开链接 · ')),
+    );
+    const sourceData = [source.provider, source.publisher, source.date, source.resultId];
+    body.append(element('div', sourceData.filter(Boolean).join(' · '), 'small'));
+    appendAddress(body, source);
+    const from = source.feed?.url || source.headline?.url;
+    if (from) body.append(sourceLink(from, t('Open original list · ', '打开原始列表 · ')));
+    if (byResult.has(source.resultId)) {
+      body.append(action(t('Compare indexed text', '对照已收录的文字'),
+        () => compareInLibrary(source.resultId), 'compare'));
+    }
+    const label = element('label', undefined, 'review-toggle');
+    const check = element('input');
+    check.type = 'checkbox';
+    check.checked = row.checked;
+    check.setAttribute('aria-label', t('Reviewed · ', '已复核 · ') + name);
+    check.addEventListener('change', () => {
+      row.checked = check.checked;
+      if (!$('#review-progress').value) return reviewCount();
+      const index = [...$('#review-list').children].indexOf(card);
+      const scroll = $('#review-list').scrollTop;
+      renderReview(review.start);
+      const toggles = $$('#review-list input');
+      const target = toggles[Math.min(index, toggles.length - 1)] || $('#review-progress');
+      $('#review-list').scrollTop = scroll;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'nearest' });
+    });
+    label.append(check, t('Reviewed', '已复核'));
+    card.append(body, label);
+    return card;
+  }
+
+  function renderReview(start = 0, keepScroll = false) {
+    const term = $('#review-search').value.trim().normalize('NFKC').toLowerCase();
+    const address = core.exactAddress(term);
+    const kind = $('#review-kind').value;
+    const progress = $('#review-progress').value;
+    const hasStatus = (!kind || kind === 'headline') && review.rows.some((row) => row.source.headline);
+    $('#read-field').hidden = !hasStatus;
+    if (!hasStatus) $('#review-reading').value = '';
+    const reading = $('#review-reading').value;
+    review.selected = review.rows.filter((row) => {
+      if (kind && reviewChannel(row) !== kind) return false;
+      if (reading && row.source.headline?.status !== reading) return false;
+      if (progress && row.checked !== (progress === 'checked')) return false;
+      if (address) return core.referenceKeys(row.source).includes(address);
+      return !term || searchLabels(row.name, row.source).includes(term);
+    });
+    const size = review.pageSize;
+    const last = Math.max(0, Math.ceil(review.selected.length / size) - 1) * size;
+    review.start = Math.min(last, Math.max(0, start));
+    const list = $('#review-list');
+    const scroll = list.scrollTop;
+    const visible = review.selected.slice(review.start, review.start + size);
+    list.replaceChildren(...visible.map(reviewCard));
+    if (!visible.length) list.append(element('p', review.rows.length
+      ? t('No links match these filters.', '当前筛选条件下没有线索。')
+      : t('Import hits.jsonl or load a saved list to begin.', '导入 hits.jsonl 或载入已保存的清单后即可开始。'),
+    'small'));
+    list.scrollTop = keepScroll ? scroll : 0;
+    $('#review-message').textContent = review.status();
+    reviewCount();
+  }
+
+  function resetReview() {
+    for (const key of reviewFilters) $(key).value = '';
+    renderReview();
+  }
+
+  function showReviewStart() {
+    $('#review-heading').focus({ preventScroll: true });
+    $('#view-review').scrollIntoView({ block: 'start' });
+  }
+
+  function openReview() {
+    $('#toast').classList.remove('show');
+    $('[data-view="review"]').click();
+    if (window.matchMedia('(max-width: 620px)').matches) return showReviewStart();
+    $('#review-search').focus();
+    $('#review-search').scrollIntoView({ block: 'center' });
+  }
+
+  function setReview(rows) {
+    const added = rows.length - review.rows.length;
+    const empty = !review.rows.length;
+    review.rows = rows;
+    const compact = rows.length && window.matchMedia('(max-width: 620px)').matches;
+    const active = $('#view-review').classList.contains('active');
+    if (compact && (empty || active)) $('#review-tools').open = false;
+    if (added) resetReview();
+    else renderReview(review.start, true);
+    reviewMessage(added + ' new rows in the review list.', '复核清单新增 ' + added + ' 条记录。');
+    if (compact && active) showReviewStart();
+  }
+
+  $('#show-review').addEventListener('click', openReview);
+  $('#review-options').addEventListener('click', () => {
+    const expanded = $('#review-filters').classList.toggle('expanded');
+    $('#review-options').setAttribute('aria-expanded', String(expanded));
+  });
+  $('#review-reset').addEventListener('click', resetReview);
+  for (const key of reviewFilters)
+    $(key).addEventListener(key === '#review-search' ? 'input' : 'change', () => renderReview());
+  $('#review-back').addEventListener('click', () => {
+    renderReview(review.start - review.pageSize);
+    if ($('#review-back').disabled) $('#review-next').focus();
+  });
+  $('#review-next').addEventListener('click', () => {
+    renderReview(review.start + review.pageSize);
+    if ($('#review-next').disabled) $('#review-back').focus();
+  });
+  $('#review-download').addEventListener('click', () => {
+    downloadJSON(core.exportReview(review.selected), 'local-rag-review.json');
+  });
+  $('#review-clear').addEventListener('click', () => {
+    if (!confirm(t('Clear this tab’s review list? Indexed documents will stay.',
+      '清空当前标签页的复核清单？已收录的文档会保留。'))) return;
+    review.rows = [];
+    $('#review-tools').open = true;
+    reviewMessage('Review list cleared.', '复核清单已清空。');
+    resetReview();
+  });
+  $('#review-import').addEventListener('click', () => $('#review-file').click());
+  $('#review-file').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      setReview(core.importReview(review.rows, data));
+    } catch {
+      reviewMessage('Could not load this review list. Choose local-rag-review.json.',
+        '无法载入此清单，请选择 local-rag-review.json。');
+    }
+  });
+  $('#review-add').addEventListener('click', () => $('#web-file').click());
+
+  function chunkLabel(start, end = start) {
+    return String(start + 1) + (end === start ? '' : '–' + (end + 1));
+  }
+
+  function chunkViewer(id, chunks, openedAt) {
+    const details = element('details');
+    const summary = element('summary', t('Inspect chunks', '查看片段'));
+    const content = element('p', '', 'chunk-view');
+    const counter = element('span');
+    const controls = element('div', undefined, 'chunk-pages');
+    let page = 0;
+    let through = 0;
+    const previous = action(t('Previous', '上一段'), () => show(page - 1));
+    const next = action(t('Next', '下一段'), () => show(through + 1));
+    function show(i, end = i) {
+      page = i;
+      through = end;
+      counter.textContent = chunkLabel(page, through) + t(' of ', ' / ') + chunks.length;
+      previous.disabled = page === 0;
+      next.disabled = through === chunks.length - 1;
+      content.textContent = core.passageText(chunks[page], through);
+    }
+    details.addEventListener('toggle', () => {
+      if (details.open) show(page, through);
+      else content.textContent = '';
+    });
+    function inspect(position, endPosition) {
+      $('#filter-docs').value = '';
+      filterDocs();
+      $('[data-view="library"]').click();
+      details.open = true;
+      show(position, endPosition);
+      summary.focus();
+      summary.scrollIntoView({ block: 'center' });
+    }
+    inspections.set(id, { inspect, current: () => details.open ? [page, through] : undefined });
+    if (openedAt !== undefined) {
+      details.open = true;
+      show(...openedAt);
+    }
+    controls.append(previous, counter, next);
+    details.append(summary, content, controls);
+    return details;
+  }
+
+  function renderDocs(keepOpen = false) {
+    const previous = keepOpen ? new Map(inspections) : null;
+    inspections.clear();
+    for (const box of [$('#docs'), $('#library-docs')]) {
+      box.replaceChildren();
+      if (!state.docs.length) box.append(element('p', t('No documents indexed yet.', '还没有已索引的文档。'), 'empty'));
+      for (const doc of state.docs) {
+        const chunks = index.get(doc.id);
+        const row = element('div', undefined, 'doc');
+        const info = element('div');
+        info.append(
+          element('strong', doc.name),
+          element(
+            'span',
+            chunks.length +
+              t(chunks.length === 1 ? ' chunk · ' : ' chunks · ', ' 个片段 · ') +
+              doc.text.length.toLocaleString() +
+              t(' chars', ' 个字符'),
+          ),
+        );
+        if (box.id === 'library-docs') {
+          if (doc.web) row.dataset.result = doc.web.resultId.toLowerCase();
+          if (doc.web?.origin) {
+            row.dataset.batch = doc.web.origin.batch.toLowerCase();
+            row.dataset.address = positionLabel(doc.web.origin).toLowerCase();
+          }
+          row.dataset.keys = core.referenceKeys(doc.web).join(' ');
+          row.dataset.search = searchLabels(doc.name, doc.web);
+          if (doc.web) {
+            info.append(sourceInfo(doc.web));
+            if (doc.web.origin) {
+              const preview = doc.text.length > 300 ? doc.text.slice(0, 300) + '…' : doc.text;
+              info.append(element('p', preview, 'web-preview'));
+            }
+          }
+          if (chunks.length) {
+            const position = previous?.get(doc.id)?.current();
+            info.append(chunkViewer(doc.id, chunks, position));
+          }
+        } else if (doc.web) {
+          const hint = doc.web.origin ? ' · ' + positionLabel(doc.web.origin) : '';
+          info.append(element('span', labels[doc.web.kind] + hint + ' · ' + new URL(doc.web.url).host));
+        }
+        const remove = action(
+          t('Remove', '移除'),
+          () => {
+            state.docs = state.docs.filter((item) => item.id !== doc.id);
+            rebuild();
+            notice(t('Removed ', '已移除 · ') + doc.name);
+          },
+          'icon',
+        );
+        remove.setAttribute('aria-label', t('Remove ', '移除 ') + doc.name);
+        row.append(info, remove);
+        box.append(row);
+      }
+    }
+    filterDocs();
+  }
+
+  function evidenceText(hit, excerpts) {
+    const { text } = hit;
+    const p = element('p');
+    let cursor = 0;
+    const quotes = excerpts
+      .map(({ sentence, sourceRange }) => ({
+        sentence,
+        start: sourceRange && hit.sourceRange
+          ? sourceRange.start - hit.sourceRange.start : text.indexOf(sentence),
+      }))
+      .sort((a, b) => a.start - b.start);
+    for (const { sentence, start } of quotes) {
+      if (start < cursor) continue;
+      const mark = element('mark', sentence);
+      if (hit.sourceRange) {
+        const offset = hit.sourceRange.start + start;
+        mark.title = locationLabel({ start: offset, end: offset + sentence.length });
+      }
+      p.append(text.slice(cursor, start), mark);
+      cursor = start + sentence.length;
+    }
+    p.append(text.slice(cursor));
+    return p;
+  }
+
+  function renderHits(results, excerpts) {
+    const box = $('#hits');
+    const size = state.settings.topK;
+    const previous = $('#previous-page');
+    const next = $('#next-page');
+    let offset = 0;
+    function show(start) {
+      offset = start;
+      const hits = results.page(start, size);
+      previous.disabled = start === 0;
+      next.disabled = start + hits.length >= results.total;
+      $('#evidence-pages').hidden = results.total <= size;
+      const range = start + 1 + '–' + (start + hits.length);
+      const unit = results.hasRanges ? 'passage' : 'chunk';
+      $('#match-count').textContent = results.total
+        ? t(
+          range + ' of ' + results.total + ' matching ' + unit + (results.total === 1 ? '' : 's'),
+          '第 ' + range + (results.hasRanges ? ' 条结果，共匹配 ' : ' 个片段，共匹配 ') +
+            results.total + (results.hasRanges ? ' 条' : ' 个'),
+        )
+        : t('0 matching chunks', '没有匹配的片段');
+      box.replaceChildren();
+      if (!hits.length)
+        box.append(element('p', t('No matching evidence. Try a broader question.', '未找到匹配的证据。请试试范围更广的问题。'), 'empty'));
+      hits.forEach((hit, index) => {
+        const rank = start + index;
+        const article = element('article', undefined, 'hit');
+        article.id = 'evidence-' + rank;
+        article.tabIndex = -1;
+        const header = element('header');
+        header.append(
+          element('strong', '[' + (rank + 1) + '] ' + hit.name + t(' · chunk ', ' · 片段 ') + chunkLabel(hit.position, hit.endPosition)),
+          element('span', t('Score ', '得分 ') + hit.score.toFixed(3)),
+        );
+        const scores = element(
+          'div',
+          t('Term coverage ', '词项覆盖率 ') +
+            Math.round(hit.lexical * 100) +
+            t('% · TF-IDF cosine ', '% · TF-IDF 余弦相似度 ') +
+            hit.similarity.toFixed(3) +
+            (hit.sourceRange ? ' · ' + locationLabel(hit.sourceRange) : ''),
+          'small',
+        );
+        const context = action(
+          t('Inspect in library', '在文档库查看'),
+          () => inspections.get(hit.documentId)?.inspect(hit.position, hit.endPosition),
+          'context',
+        );
+        article.append(
+          header,
+          scores,
+          evidenceText(
+            hit,
+            excerpts.filter((e) => e.rank === rank),
+          ),
+          context,
+        );
+        if (hit.web) {
+          article.append(sourceInfo(hit.web, hit.references));
+          const count = byResult.get(hit.web.resultId);
+          if (count > 1) {
+            article.append(action(
+              t(
+                'Compare all ' + count + ' records for this URL in the library',
+                '在文档库对照此网址的全部 ' + count + ' 条记录',
+              ),
+              () => compareInLibrary(hit.web.resultId),
+              'compare',
+            ));
+          }
+        }
+        box.append(article);
+      });
+      box.scrollTop = 0;
+    }
+    previous.onclick = () => {
+      show(Math.max(0, offset - size));
+      if (previous.disabled) next.focus();
+    };
+    next.onclick = () => {
+      if (offset + size < results.total) show(offset + size);
+      if (next.disabled) previous.focus();
+    };
+    show(0);
+    function highlight(article, sentence) {
+      $$('#hits mark[aria-current]').forEach((node) => node.removeAttribute('aria-current'));
+      const selected = [...article.querySelectorAll('mark')].find(
+        (mark) => mark.textContent === sentence,
+      );
+      selected?.setAttribute('aria-current', 'true');
+      return selected || article;
+    }
+    return {
+      focus(rank, sentence) {
+        if (offset !== 0) show(0);
+        const article = $('#evidence-' + rank);
+        const target = highlight(article, sentence);
+        article.focus();
+        target.scrollIntoView({ block: 'center' });
+      },
+      relabel() {
+        const current = box.querySelector('mark[aria-current]');
+        const article = current?.closest('article').id;
+        const expanded = $$('#hits details[open]').map((el) => el.closest('article').id);
+        const scrollTop = box.scrollTop;
+        show(offset);
+        if (article) highlight($('#' + article), current.textContent);
+        for (const id of expanded) $('#' + id + ' details').open = true;
+        box.scrollTop = scrollTop;
+      },
+    };
+  }
+
+  let relabelResults;
+
+  function answer(query) {
+    const start = performance.now();
+    state.lastQuery = query;
+    $('#match-query').textContent = query;
+    const results = library.search(query, state.settings.lexicalWeight);
+    const hits = results.page(0, state.settings.topK);
+    const excerpts = core.excerpts(query, hits);
+    const view = renderHits(results, excerpts);
+    const download = $('#export-matches');
+    download.disabled = results.total === 0;
+    const settings = { ...state.settings };
+    const filters = currentScope();
+    download.onclick = () => {
+      try {
+        const output = core.exportMatches(query, results, settings, filters);
+        downloadJSON(output, 'local-rag-matches.json');
+      } catch {
+        notice(t('Could not export matches. Try a smaller source selection.', '无法导出匹配结果，请缩小检索范围。'));
+      }
+    };
+    renderAnswer(hits, excerpts, view.focus);
+    const elapsed = Math.round(performance.now() - start);
+    const latency = () => {
+      $('#latency').textContent = elapsed + t(' ms', ' 毫秒');
+    };
+    latency();
+    relabelResults = () => {
+      view.relabel();
+      renderAnswer(hits, excerpts, view.focus);
+      latency();
+    };
+  }
+
+  function renderAnswer(hits, excerpts, focus) {
+    const body = $('#answer');
+    body.classList.toggle('empty', !excerpts.length);
+    body.replaceChildren();
+    if (!excerpts.length) {
+      body.textContent = hits.length
+        ? t('No passage matched closely enough to quote. Review the ranked evidence below.', '没有匹配程度足够高的句子，请查看相关证据。')
+        : t('No evidence matched this question yet.', '当前范围内还没有匹配该问题的证据。');
+    }
+    for (const { sentence, rank, sourceRange } of excerpts) {
+      const source = hits[rank];
+      const p = element('p');
+      if (source.web) {
+        const address = [source.web.origin && positionLabel(source.web.origin), recordLabel(source.web)]
+          .filter(Boolean).join(' · ');
+        const origin = address ? ' · ' + address : '';
+        p.append(element('span', labels[source.web.kind] + origin + ' · ', 'source-kind'));
+      }
+      p.append(sentence + ' ');
+      const label = '[' + (rank + 1) + '] ' + source.name + '#' + chunkLabel(source.position, source.endPosition);
+      const citation = action(label, () => focus(rank, sentence), 'citation');
+      if (sourceRange) citation.title = locationLabel(sourceRange);
+      citation.setAttribute('aria-label', label + ' · ' + sentence.slice(0, 80));
+      p.append(citation);
+      body.append(p);
+    }
+  }
+
+  function runEval() {
+    state.hasEvaluated = true;
+    const cases = [
+      ['privacy', ['privacy', 'browser']],
+      ['retrieval', ['retrieval', 'chunk']],
+      ['api', ['api', 'server']],
+    ];
+    let found = 0;
+    let reciprocal = 0;
+    const out = $('#eval-results');
+    out.replaceChildren();
+    for (const [query, expected] of cases) {
+      const { lexicalWeight, topK } = state.settings;
+      const rank = library.retrieve(query, lexicalWeight, topK).findIndex((hit) => {
+        const words = new Set(core.terms(hit.text));
+        return expected.some((term) => words.has(term));
+      });
+      if (rank >= 0) {
+        found++;
+        reciprocal += 1 / (rank + 1);
+      }
+      out.append(
+        element('p', query + ' · ' + (rank >= 0 ? t('hit at rank ', '命中排名 ') + (rank + 1) : t('miss', '未命中')), 'small'),
+      );
+    }
+    $('#hit-rate').textContent = Math.round((found / cases.length) * 100) + '%';
+    $('#mrr').textContent = (reciprocal / cases.length).toFixed(2);
+    $('#eval-count').textContent = cases.length;
+  }
+
+  function downloadJSON(data, filename) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = element('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportWorkspace() {
+    const data = { ...workspace(), exportedAt: new Date().toISOString() };
+    downloadJSON(data, 'local-rag-workspace.json');
+  }
+
+  async function importWorkspace(file) {
+    try {
+      const data = JSON.parse(await file.text());
+      const before = state.docs.length;
+      const imported = core.mergeWorkspace(state.docs, data, uuid);
+      if (!before) state.settings = imported.settings;
+      state.docs = imported.docs;
+      syncControls();
+      rebuild();
+      notice(
+        t(
+          'Imported ' + (state.docs.length - before) + ' source(s). ' +
+            (before ? 'Current settings retained.' : 'Workspace settings restored.'),
+          '已导入 ' + (state.docs.length - before) + ' 份资料。' +
+            (before ? '保留当前设置。' : '已恢复工作区设置。'),
+        ),
+      );
+    } catch {
+      notice(
+        t('Cannot read this workspace. Check the JSON format and the 500,000 character limit per source.', '无法读取工作区。请核对 JSON 格式，每份资料最多 500,000 个字符。'),
+      );
+    }
+  }
+
+  const controls = [
+    ['chunkSize', '#chunk-size', '#chunk-label'],
+    ['overlap', '#overlap', '#overlap-label'],
+    ['topK', '#top-k', '#top-k-label'],
+    ['lexicalWeight', '#lexical-weight', '#lexical-label'],
+  ];
+  function syncControls() {
+    $('#overlap').max = Math.min(180, Math.floor(state.settings.chunkSize / 2));
+    for (const [key, slider, label] of controls) {
+      const percent = key === 'lexicalWeight';
+      const value = percent ? Math.round(state.settings[key] * 100) : state.settings[key];
+      $(slider).value = value;
+      $(label).textContent = value + (percent ? '%' : '');
+    }
+  }
+  for (const [key, slider] of controls) {
+    $(slider).addEventListener('input', (event) => {
+      const value = Number(event.target.value);
+      state.settings[key] = key === 'lexicalWeight' ? value / 100 : value;
+      state.settings = core.normalizeSettings(state.settings);
+      syncControls();
+      if (key === 'chunkSize' || key === 'overlap') rebuild();
+      else {
+        refreshResults();
+        store.save();
+      }
+    });
+  }
+
+  $('#sample').addEventListener('click', () =>
+    addDoc(
+      'local-rag-guide.md',
+      'Privacy: documents remain in this browser and the local engine makes no network requests. ' +
+        'Retrieval: text is split into overlapping chunks, ranked by term coverage and TF-IDF similarity, and returned with citations. ' +
+        'Evaluation: hit rate and mean reciprocal rank measure whether expected evidence appears near the top. ' +
+        'API providers should be connected behind a server boundary so secrets never enter static client code.',
+    ),
+  );
+  $('#export-workspace').addEventListener('click', exportWorkspace);
+  for (const selector of [scope, roundScope, changeScope, channelScope])
+    selector.addEventListener('change', refreshIndex);
+  $('#filter-docs').addEventListener('input', filterDocs);
+  $('#import-web').addEventListener('click', () => $('#web-file').click());
+  $('#add-web-text').addEventListener('click', () => importWeb($('#web-text').value));
+  $('#web-file').addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) importWeb(file);
+  });
+  $('#import-workspace').addEventListener('click', () => $('#workspace-file').click());
+  $('#workspace-file').addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) importWorkspace(file);
+  });
+  $('#file-input').addEventListener('change', (event) => {
+    importSources([...event.target.files]);
+    event.target.value = '';
+  });
+  $('#drop').addEventListener('dragover', (event) => {
+    event.preventDefault();
+    $('#drop').style.borderColor = 'var(--accent)';
+  });
+  $('#drop').addEventListener('dragleave', () => {
+    $('#drop').style.borderColor = '';
+  });
+  $('#drop').addEventListener('drop', (event) => {
+    event.preventDefault();
+    $('#drop').style.borderColor = '';
+    importSources([...event.dataTransfer.files]);
+  });
+  $('#add-note').addEventListener('click', () => {
+    const text = $('#paste').value.trim();
+    if (!text) return notice(t('Paste a note first', '请先粘贴笔记内容。'));
+    const title = $('#note-title').value.trim() || 'pasted-note.md';
+    if (addDoc(title, text)) {
+      $('#paste').value = '';
+      $('#note-title').value = '';
+    }
+  });
+  $('#ask').addEventListener('click', () => {
+    const query = $('#query').value.trim();
+    if (query) answer(query);
+    else notice(t('Ask a question first', '请先输入问题。'));
+  });
+  $('#query').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) $('#ask').click();
+  });
+  $('#run-eval').addEventListener('click', runEval);
+  $$('.tab').forEach((tab) =>
+    tab.addEventListener('click', () => {
+      $$('.tab').forEach((item) => {
+        item.classList.toggle('active', item === tab);
+        item.setAttribute('aria-pressed', String(item === tab));
+      });
+      $$('.view').forEach((view) =>
+        view.classList.toggle('active', view.id === 'view-' + tab.dataset.view),
+      );
+    }),
+  );
+  for (const button of $$('[data-jump]')) {
+    button.addEventListener('click', () => {
+      const target = document.getElementById(button.dataset.jump);
+      target.focus();
+      target.scrollIntoView({ block: 'center' });
+    });
+  }
+  $('#overview-save').addEventListener('click', exportWorkspace);
+  $('.search-settings').open = window.matchMedia('(min-width: 981px)').matches;
+  $('#language').addEventListener('click', () => {
+    chinese = !chinese;
+    try {
+      localStorage.setItem(localeKey, t('en', 'zh'));
+    } catch {
+      // A language preference is optional.
+    }
+    $('#toast').classList.remove('show');
+    languageLabels();
+    refreshOrigins();
+    renderReview(review.start, true);
+    renderOverview();
+    renderDocs(true);
+    relabelResults?.();
+    if (state.hasEvaluated) runEval();
+    selectionCount();
+  });
+  languageLabels();
+  syncControls();
+  rebuild(false);
+  store.load();
+})();
+
+</script>
+  </body>
+</html>
+
+<!--
+MIT License
+
+Copyright (c) 2026 无聊玩玩 (hzh6767)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-->
