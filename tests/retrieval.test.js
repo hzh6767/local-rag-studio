@@ -409,3 +409,35 @@ test('large vocabularies preserve order without collisions or query-dependent ke
   assert.deepEqual(library.retrieve('zinnia zebra'), first);
   assert.equal(library.retrieve('x0 x1')[0].id, 0);
 });
+
+test('generated multilingual cuts agree with whole-document lookup and preserve ranges', () => {
+  let seed = 0x1e40000;
+  const sample = (items) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return items[Math.floor((seed / 4294967296) * items.length)];
+  };
+  const words = [
+    'API', 'APIary', '42.9', 'ＡＰＩ', '1234', 'ΓΣ', '𠮷野', '𝖠𝖡', 'ﬀ', '㎏', '月球',
+    '駅', 'cafe\u0301', 'Яблоко', '衛星', 'launch', 'ไทย', '42', '🚀', '1234.5',
+  ];
+  const joins = ['', ' ', '\n', '\t ', '\r\n', '-', '’', '。', '. ', '.', '_'];
+  for (let i = 0; i < 40; i++) {
+    const pieces = Array.from({ length: 10 }, () => sample(words) + sample(joins));
+    const text = ' \t' + pieces.join('') + '\r\n';
+    const queries = new Set([...core.terms(text), 'API', 'ary', '42 kg', '月', '野', '４２.９']);
+    const full = index(text);
+    for (const size of [1, 5, 9, 17]) {
+      const overlap = sample([0, 1, 2]) % size;
+      const library = core.retrievalIndex(core.splitPassages(text, size, overlap));
+      for (const query of queries) {
+        const result = library.search(query);
+        assert.equal(!!result.total, !!full.search(query).total, query + ' in ' + text);
+        const hits = result.page(0, result.total);
+        for (const row of [...hits, ...core.excerpts(query, hits)]) {
+          const { start, end } = row.sourceRange;
+          assert.equal(text.slice(start, end), row.text ?? row.sentence);
+        }
+      }
+    }
+  }
+});

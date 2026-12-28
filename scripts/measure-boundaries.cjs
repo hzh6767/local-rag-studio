@@ -90,6 +90,13 @@ function count(examples, expected) {
             excerpts.some((e) => !hits[e.rank].text.includes(e.sentence))) {
             throw new Error('Evidence must come verbatim from the source');
           }
+          if (!process.argv[2]) {
+            for (const row of [...hits, ...excerpts]) {
+              const { start, end } = row.sourceRange;
+              if (source.slice(start, end) !== (row.text ?? row.sentence))
+                throw new Error('The recorded offsets must reproduce each match and citation');
+            }
+          }
         }
       }
     }

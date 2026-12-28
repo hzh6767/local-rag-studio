@@ -13,7 +13,7 @@ The two corpora are indexed separately. Each supplied context paragraph becomes 
 
 Settings use 480 UTF-16 code units per chunk, 80 overlap, six retrieved chunks and a term coverage weight of 0.62. Each method can select up to four passages from the first six chunks. The old engine is from [4543463](https://github.com/hzh6767/local-rag-studio/commit/454346320a75b297a2baf25fa3cd58dae0b28691). The new engine uses a sparse TF-IDF index, weighted query coverage and context-aware passage selection.
 
-## Held questions
+## Historical baseline through 1.3.0
 
 The denominator of each count is the full question count for its language. MRR is mean reciprocal rank of the first chunk from the annotated paragraph, with zero for absence from the first six.
 
@@ -33,22 +33,58 @@ The new selection rule leaves more questions without automatic quotes. Users can
 
 Version 1.3.0 reproduced the 1.2.0 first-place, first-six and reference-string counts in both languages. A quoted string spanning two sentences yielded one more citation from the annotated English paragraph. The quote did not contain a reference answer. This accounts for the change from 6,964 to 6,965 citations of an expected paragraph and from 194 to 193 abstentions.
 
+## Changes in 1.4.0
+
+The index stores non-Han word pairs as additional cosine features. They describe consecutive content words after filtering. They add no term coverage. Only the exact phrase matcher can establish an uninterrupted quotation. Non-Han coverage uses IDF raised to 1.5. For these words, repeated occurrences contribute half the previous logarithmic increment. Han characters and Han pairs keep their earlier weighting. A word split by a chunk boundary can use a contiguous range, and a partial word cannot create a hit.
+
+The development partitions above were used to compare ranking choices. We inspected earlier results on the held partitions, including candidate changes, so the following repeat measurements are regression checks. For a separate check after selecting the ranking rule, we used all questions in the Chinese and English same-language test files of [MLQA](https://github.com/facebookresearch/MLQA), using the same settings. MLQA is based on Wikipedia and is distributed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). No benchmark articles or questions ship with the app.
+
+Each pair of counts runs from **1.3.0 to 1.4.0**. The queries and paragraph order are identical across versions within a row.
+
+| Questions | First paragraph | In first six | Cited paragraph | Reference in citation | Only other paragraphs | No quote |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CMRC, 2,570 | 2,492 → 2,493 | 2,557 → 2,557 | 2,534 → 2,533 | 2,281 → 2,283 | 28 → 28 | 8 → 9 |
+| SQuAD, 8,046 | 6,257 → 6,319 | 7,385 → 7,388 | 6,965 → 6,985 | 6,522 → 6,546 | 888 → 864 | 193 → 197 |
+| MLQA Chinese, 5,137 | 2,908 → 2,982 | 3,741 → 3,766 | 3,361 → 3,421 | 3,027 → 3,090 | 1,597 → 1,526 | 179 → 190 |
+| MLQA English, 11,590 | 7,116 → 7,248 | 8,965 → 9,022 | 8,201 → 8,329 | 7,386 → 7,536 | 3,161 → 3,012 | 228 → 249 |
+
+Individual queries can regress even as a total improves. These are counts of questions where just one version succeeded.
+
+| Questions | First only in 1.3 | First only in 1.4 | Reference only in 1.3 | Reference only in 1.4 |
+| --- | ---: | ---: | ---: | ---: |
+| CMRC | 0 | 1 | 2 | 4 |
+| SQuAD | 116 | 178 | 59 | 83 |
+| MLQA Chinese | 5 | 79 | 10 | 73 |
+| MLQA English | 198 | 330 | 99 | 249 |
+
+MLQA Chinese indexed 4,546 paragraphs in 5,073 chunks. English indexed 9,916 paragraphs in 30,570 chunks. Longer English texts require extra indexing work for pairs. The app still returns all matches across pages if the passage selector abstains. Even the right paragraph may omit a detail, and an exact reference string by itself does not establish an answer.
+
 ## Exact phrases at chunk boundaries
 
 This separate stress test places each example at every UTF-16 cut from the beginning to the end of the example. It covers 14 positive and 14 negative templates, including accented characters, Han text, emoji, astral letters, decimal numbers, dates, line breaks and multiple quoted phrases. Chunk sizes are 180, 480 and 900. Overlaps are 0, 1, 8, 80 and the maximum allowed for that size.
 
-| Check | Cases | 1.2.0 | 1.3.0 |
-| --- | ---: | ---: | ---: |
-| Positive examples retrieved | 2,115 | 1,518 | 2,115 |
-| Positive examples with a verbatim excerpt | 2,115 | 1,302 | 2,115 |
-| Negative examples incorrectly retrieved | 1,770 | 285 | 0 |
+| Check | Cases | 1.2.0 | 1.3.0 | 1.4.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Positive examples retrieved | 2,115 | 1,518 | 2,115 | 2,115 |
+| Positive examples with a verbatim excerpt | 2,115 | 1,302 | 2,115 | 2,115 |
+| Negative examples incorrectly retrieved | 1,770 | 285 | 0 | 0 |
 
-Each case has one document. A retrieval counts if it yields any matching passage. The program also checks that each hit occurs verbatim in its input and that every excerpt occurs in the cited hit. The templates were written to reproduce known failures. Multiple placements of a template are correlated. These counts describe this fixture only and cannot predict the fraction of real-world queries that will be answered.
+An additional 11 positive and 12 negative templates use **unquoted words**. They test complete terms and misleading fragments, including `API` inside `APIary`.
+
+| Check | Cases | 1.3.0 | 1.4.0 |
+| --- | ---: | ---: | ---: |
+| Complete words retrieved | 1,185 | 915 | 1,185 |
+| Complete words with an excerpt | 1,185 | 915 | 1,185 |
+| Incorrect partial matches | 1,440 | 180 | 0 |
+
+Each case has one document. A retrieval counts if it yields any matching passage. The program also checks that each hit occurs verbatim in its input and that every excerpt occurs in the cited hit. For the current engine it checks the original UTF-16 offsets of each result and its quoted passages. The templates were written to reproduce known failures. Multiple placements of a template are correlated. These counts describe this fixture only and cannot predict the fraction of real-world queries that will be answered.
 
 ~~~sh
 node scripts/measure-boundaries.cjs
 git show v1.2.0:rag-core.js > /tmp/rag-120.cjs
 node scripts/measure-boundaries.cjs /tmp/rag-120.cjs
+git show v1.3.0:rag-core.js > /tmp/rag-130.cjs
+node scripts/measure-boundaries.cjs /tmp/rag-130.cjs
 ~~~
 
 ## Reproduce the paragraph benchmark
@@ -63,9 +99,21 @@ node scripts/measure.cjs /path/to/cmrc2018_dev.json held /tmp/previous-rag-core.
 node scripts/measure.cjs /path/to/dev-v1.1.json held /tmp/previous-rag-core.cjs
 ~~~
 
+For a paired report, also download [MLQA V1](https://dl.fbaipublicfiles.com/MLQA/MLQA_V1.zip) and unpack it. Each command runs both engines locally and returns only totals. The `changes` fields count questions with the measured event in both versions, the earlier version only, the current version only or neither. For `abstained`, the event is a query with no selected quotation.
+
+~~~sh
+git show v1.3.0:rag-core.js > /tmp/rag-130.cjs
+node scripts/measure.cjs /path/to/cmrc2018_dev.json held --compare /tmp/rag-130.cjs
+node scripts/measure.cjs /path/to/dev-v1.1.json held --compare /tmp/rag-130.cjs
+node scripts/measure.cjs /path/to/MLQA_V1/test/test-context-zh-question-zh.json all --compare /tmp/rag-130.cjs
+node scripts/measure.cjs /path/to/MLQA_V1/test/test-context-en-question-en.json all --compare /tmp/rag-130.cjs
+~~~
+
 The optional last argument loads executable JavaScript from that path. Only compare trusted local code. Replacing `held` with `explore` selects development questions. Use `all` for the whole collection. Runtime depends on the machine and current load.
 
 | Input | SHA-256 |
 | --- | --- |
 | cmrc2018_dev.json | `e9ff74231f05c230c6fa88b84441ee334d97234cbb610991cd94b82db00c7f1f` |
 | dev-v1.1.json | `95aa6a52d5d6a735563366753ca50492a658031da74f301ac5238b03966972c9` |
+| test-context-zh-question-zh.json | `c65c9fd509d62273822244a28c9e487990aa08aa366e3dd6cb7dae2cc0d5072f` |
+| test-context-en-question-en.json | `e12dc8d5d330f655a3335cec9165950bdd38a7168bb8c6d6d7e0da958cb69100` |
