@@ -29,10 +29,15 @@ def build() -> None:
         "examples/discovery.jsonl",
         "examples/sitemaps.jsonl",
         "examples/pdf-passages.jsonl",
+        "examples/ocr-passages.jsonl",
+        "examples/decimal-passages.jsonl",
     ):
         # Keep the allowlist explicit. No other files from dist or the user's
         # directories may enter the archive, even on subsequent builds.
         files[name] = (ROOT / name).read_text(encoding="utf-8").encode("utf-8")
+
+    for name in ("examples/OCR-Decimal.pdf", "examples/OCR-Observations.pdf"):
+        files[name] = (ROOT / name).read_bytes()
 
     # Fix metadata, order and permissions. Stored entries have no dependency on
     # the host's compression library or its version.

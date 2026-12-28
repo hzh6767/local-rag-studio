@@ -5,6 +5,23 @@ const root = path.join(__dirname, '..');
 function read(file) {
   return fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 }
+// Only the two public, fictional sample readings are embedded. This
+// demonstration runs without adding records to the reader's workspace.
+function offlineExample() {
+  const resource = (name) => fs.readFileSync(path.join(root, 'examples', name));
+  const pdf = resource('OCR-Decimal.pdf');
+  const digest = require('node:crypto').createHash('sha256').update(pdf).digest('hex');
+  const lines = read('examples/decimal-passages.jsonl');
+  const rows = lines.trim().split('\n').map((line) => JSON.parse(line));
+  if (rows.length !== 2 || rows.some((row) => row.pdf.sha256 !== digest || row.pdf.ocr.disagreement !== 'numbers'))
+    throw new Error('Check the recorded readings and sample PDF');
+  return JSON.stringify({
+    lines,
+    image: 'data:image/png;base64,' + resource('decimal-detail.png').toString('base64'),
+    pdf: 'data:application/pdf;base64,' + pdf.toString('base64'),
+  }).replace(/</g, '\\u003c');
+}
+
 function portable() {
   const scripts = ['rag-core.js', 'web-sources.js', 'workspace-store.js', 'app.js'];
   const license = read('LICENSE');
@@ -16,6 +33,10 @@ function portable() {
       '    <link rel="icon" href="data:," />',
     ].join('\n'),
   );
+  const placeholder = '<!-- packaged OCR example -->';
+  if (html.split(placeholder).length !== 2) throw new Error('Check the OCR example slot');
+  html = html.replace(placeholder, () =>
+    '<script type="application/json" id="ocr-example-data">' + offlineExample() + '</script>');
   for (const file of scripts) {
     const source = read(file);
     const reference = '<script src="' + file + '"></script>';

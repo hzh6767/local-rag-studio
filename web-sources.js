@@ -21,6 +21,7 @@ function pdfPassage(row, quote) {
   return {
     ref: pdf.ref, key: pdf.key, hit: row.id, method: pdf.method, sha256: pdf.sha256,
     page: row.page, offset: pdf.offset, length: Array.from(quote).length, terms,
+    ...(pdf.ocr !== undefined && { ocr: pdf.ocr }),
   };
 }
 
@@ -44,10 +45,13 @@ function parseWebSources(input, core) {
       if (!row || typeof row.title !== 'string' || typeof row.kind !== 'string') throw new Error();
       if (row.metadata_only !== undefined && typeof row.metadata_only !== 'boolean')
         throw new Error();
-      const reason = row.kind === 'website_candidate' ? 'directory'
+      const aggregate = !row.result_id && Array.isArray(row.sources);
+      const pdfSummary = aggregate && row.pdf !== undefined;
+      if (pdfSummary && (row.kind !== 'pdf_excerpt' || !row.sources.includes('pdf') ||
+          !row.pdf || typeof row.pdf !== 'object' || Array.isArray(row.pdf))) throw new Error();
+      const reason = pdfSummary ? 'metadata' : row.kind === 'website_candidate' ? 'directory'
         : row.kind === 'outbound_link' || row.match_type === 'link_only' || row.headline || row.sitemap ? 'link'
         : row.metadata_only || row.feed?.field === 'title' ? 'metadata' : '';
-      const aggregate = !row.result_id && Array.isArray(row.sources);
       if (aggregate && row.sources.some((item) => typeof item !== 'string')) throw new Error();
       const source = {
         url: row.url,
@@ -110,8 +114,13 @@ function parseWebSources(input, core) {
       }
       const snippet = reason ? '' : (row.snippet ?? '').trim();
       const quote = reason || aggregate ? '' : (row.quote ?? '').trim();
-      if (row.pdf !== undefined || (!aggregate && row.kind === 'pdf_excerpt')) {
-        if (aggregate) throw new Error();
+      if (pdfSummary) {
+        // One representative snippet can hide different pages, input
+        // editions and OCR readings. A summary never authenticates a quote.
+        source.pdfSummary = true;
+        delete source.date;
+        delete source.dateKind;
+      } else if (!aggregate && (row.pdf !== undefined || row.kind === 'pdf_excerpt')) {
         source.pdf = pdfPassage(row, quote);
       }
       // Keep older saved evidence IDs stable when no channel or round is attached.

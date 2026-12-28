@@ -159,13 +159,17 @@ function prepareQuery(query) {
     .filter(Boolean);
   // Single ISO dates and numbers must match as a whole, even at a cut.
   const literal = normalized(query);
+  // An unsigned value alone can locate nearby signed or percentage
+  // readings. Quotes or explicit signs request the literal form.
+  const numberMode = phrases.length ? 'quoted'
+    : /^[+−±∓-]|[%‰‱٪]$/u.test(literal) ? 'specified' : 'broad';
   if (/^\d{4}-\d{2}-\d{2}$/u.test(literal) || numericLiteral.test(literal)) phrases.push(literal);
   const sequence = focusTerms(query);
   return {
     tokens: [...new Set(sequence)],
     sequence,
     vector: vectorFromTerms(terms(query)),
-    phrases: [...new Set(phrases)],
+    phrases: [...new Set(phrases)], numberMode,
   };
 }
 
@@ -186,12 +190,31 @@ function word(ch) {
   return /[\p{L}\p{N}\p{M}_]/u.test(ch) && !/\p{Script=Han}/u.test(ch);
 }
 
-const numericLiteral = /^\p{N}+(?:\.\p{N}+)*$/u;
+const numericLiteral = /^[+−±∓-]?(?:\p{Nd}+(?:[.,٫٬]\p{Nd}+)*|[.٫]\p{Nd}+)(?:e[+−-]?\p{Nd}+)?[%‰‱٪]?$/u;
+const numberSign = /[+−±∓-]/u;
+const numberSuffix = /[%‰‱٪]/u;
+const numberPoint = /[.,٫٬]/u;
+const pageNumberPattern = /[+＋−－±∓-]?(?:\p{Nd}+(?:[.,．，٫٬:/：／−－–-]\p{Nd}+)*|[.．٫]\p{Nd}+)(?:[eE][+＋−－-]?\p{Nd}+)?[%％‰‱٪]?/gu;
 
-function findPhrase(value, phrase, from = 0, end = value.length) {
+// A bare number can be printed against a short unit in a scan. Only
+// consume complete known suffixes. Never classify a longer code by prefix.
+const maxUnit = 4;
+const unitPrefix = /^(?:km\/h|km\/s|cm\/s|m\/s2|m\/s|[kcm]?m[23]|mmhg|[mk]?pa|mm|cm|km|μm|nm|μg|mg|kg|ml|mph|[kmg]hz|hz|[kmg]wh|[km]w|[kmg]b|[μm]s|°[cf]|[gmls]|平方公里|平方米|千米|公里|厘米|毫米|毫克|千克|公斤|毫升|摄氏度|摄氏|克|米|吨)/u;
+
+function unitLength(value, from) {
+  const unit = unitPrefix.exec(value.slice(from, from + maxUnit))?.[0];
+  if (!unit) return 0;
+  const after = nextChar(value, from + unit.length);
+  return word(after) || after === '/' ? 0 : unit.length;
+}
+
+function findPhrase(value, phrase, from = 0, end = value.length, numberMode = 'quoted') {
   const left = word(nextChar(phrase, 0));
   const right = word(previousChar(phrase, phrase.length));
-  const numeric = numericLiteral.test(phrase);
+  const allowUnit = numberMode !== 'quoted' && numericLiteral.test(phrase);
+  const startsNumber = /^[.٫]?\p{Nd}/u.test(phrase);
+  const endsNumber = /\p{Nd}$/u.test(phrase);
+  const signed = /^(?:[+−±∓-][.٫]?|[.٫])\p{Nd}/u.test(phrase);
   for (
     let i = value.indexOf(phrase, from);
     i >= 0 && i + phrase.length <= end;
@@ -200,17 +223,27 @@ function findPhrase(value, phrase, from = 0, end = value.length) {
     const j = i + phrase.length;
     const before = previousChar(value, i);
     const after = nextChar(value, j);
-    if ((left && word(before)) || (right && word(after))) continue;
-    if (numeric && before === '.' && /\p{N}/u.test(previousChar(value, i - 1))) continue;
-    if (numeric && after === '.' && /\p{N}/u.test(nextChar(value, j + 1))) continue;
+    if (left && word(before)) continue;
+    if (right && word(after) && !(allowUnit && unitLength(value, j))) continue;
+    if (after === '/' && /\p{Nd} ?[a-zμ]+$/u.test(phrase)) continue;
+    if (startsNumber) {
+      if (numberMode !== 'broad' && numberSign.test(before)) continue;
+      if (numberPoint.test(before) &&
+        (/[.٫]/u.test(before) || /\p{Nd}/u.test(previousChar(value, i - 1)))) continue;
+    }
+    if (endsNumber) {
+      if (numberMode !== 'broad' && numberSuffix.test(after)) continue;
+      if (numberPoint.test(after) && /\p{Nd}/u.test(nextChar(value, j + 1))) continue;
+    }
+    if (signed && word(before)) continue;
     return i;
   }
   return -1;
 }
 
-function containsPhrases(text, phrases) {
+function containsPhrases(text, phrases, numberMode) {
   const value = normalized(text);
-  return phrases.every((phrase) => findPhrase(value, phrase) >= 0);
+  return phrases.every((phrase) => findPhrase(value, phrase, 0, value.length, numberMode) >= 0);
 }
 
 // Fold once per document on the first exact query. Record only chunk edges.
@@ -296,10 +329,12 @@ function connected(chunks, index, source, endPosition) {
 // Match the smallest covering windows. Their start and end advance
 // monotonically. Each occurrence is satisfied by one or more whole chunks,
 // or by the smallest range of overlapping chunks that contains it.
-function* matchRanges(view, phrases, start, stop, width) {
+function* matchRanges(view, phrases, start, stop, width, numberMode) {
   const { ranges, value } = view;
   const end = ranges[stop - 1].end;
-  const at = phrases.map((phrase) => findPhrase(value, phrase, ranges[start].start, end));
+  const amount = numberMode !== 'quoted' && phrases.length === 1 && numericLiteral.test(phrases[0]);
+  const budget = amount ? Math.max(width, phrases[0].length + 1 + maxUnit) : width;
+  const at = phrases.map((phrase) => findPhrase(value, phrase, ranges[start].start, end, numberMode));
   let left = start;
   let right = start;
   let prevLeft = -1;
@@ -311,27 +346,36 @@ function* matchRanges(view, phrases, start, stop, width) {
       if (at[p] < at[earliest]) earliest = p;
       hi = Math.max(hi, at[p] + phrases[p].length);
     }
-    const lo = at[earliest];
+    let lo = at[earliest];
+    if (amount) {
+      // Prevent a cut just before the first digit or just after the last
+      // from dropping the sign or suffix of an otherwise valid reading.
+      if (numberMode === 'broad' && lo > ranges[start].start && numberSign.test(previousChar(value, lo))) lo--;
+      if (hi < end) {
+        const extra = numberSuffix.test(nextChar(value, hi)) ? 1 : unitLength(value, hi);
+        if (hi + extra <= end) hi += extra;
+      }
+    }
     while (left + 1 < stop && ranges[left + 1].start <= lo) left++;
     while (ranges[right].end < hi) right++;
-    let next = lo + 1;
+    let next = at[earliest] + 1;
     if (right <= left) {
       for (let p = Math.max(right, prevLeft + 1); p <= left; p++) yield [p, p];
       if (at.length === 1) {
         // Skip repeats until a new chunk starts or the phrase could span a cut.
-        next = Math.min(
+        next = Math.max(next, Math.min(
           left + 1 < stop ? ranges[left + 1].start : end,
-          ranges[left].end - phrases[0].length + 1,
-        );
+          ranges[left].end - phrases[0].length + 1 - (amount ? maxUnit : 0),
+        ));
       }
-    } else if (hi - lo <= width && (left !== prevLeft || right !== prevRight)) {
+    } else if (hi - lo <= budget && (left !== prevLeft || right !== prevRight)) {
       yield [left, right];
     }
-    if (right <= left || hi - lo <= width) {
+    if (right <= left || hi - lo <= budget) {
       prevLeft = left;
       prevRight = right;
     }
-    at[earliest] = findPhrase(value, phrases[earliest], next, end);
+    at[earliest] = findPhrase(value, phrases[earliest], next, end, numberMode);
   }
 }
 
@@ -353,13 +397,13 @@ function pageRange(page, offset, text, start, end) {
 
 // Only consecutive passages from the very same split can support a range.
 // A caller supplying arbitrary chunk objects gets independent matches.
-function exactMatches(chunks, phrases) {
+function exactMatches(chunks, phrases, numberMode) {
   const singles = new Set();
   const spans = [];
   for (let i = 0; i < chunks.length;) {
     const source = sourceOf(chunks[i]);
     if (!source) {
-      if (containsPhrases(chunks[i].text, phrases)) singles.add(i);
+      if (containsPhrases(chunks[i].text, phrases, numberMode)) singles.add(i);
       i++;
       continue;
     }
@@ -374,7 +418,7 @@ function exactMatches(chunks, phrases) {
     );
     const stop = start + i - first;
     const width = Math.max(source.chunkSize, phrases.join(' ').length);
-    for (const [left, right] of matchRanges(layout(source), phrases, start, stop, width)) {
+    for (const [left, right] of matchRanges(layout(source), phrases, start, stop, width, numberMode)) {
       const index = first + left - start;
       if (left === right) singles.add(index);
       else spans.push({ index, endPosition: right });
@@ -523,7 +567,7 @@ function retrievalIndex(chunks) {
     }
   }
   function search(query, lexicalWeight = 0.62) {
-    const { tokens, sequence, phrases } = prepareQuery(query);
+    const { tokens, sequence, phrases, numberMode } = prepareQuery(query);
     if (!tokens.length && !phrases.length) return { total: 0, page: () => [] };
     const overlap = new Float64Array(chunks.length);
     const dot = new Float64Array(chunks.length);
@@ -547,7 +591,7 @@ function retrievalIndex(chunks) {
       }
     }
     const matches = [];
-    const exact = phrases.length ? exactMatches(chunks, phrases) : null;
+    const exact = phrases.length ? exactMatches(chunks, phrases, numberMode) : null;
     function rank(index, coverage, product, norm, extra = {}) {
       const lexical = total ? coverage / total : 0;
       const similarity = product / (Math.sqrt(squared * norm) || 1);
@@ -577,7 +621,8 @@ function retrievalIndex(chunks) {
         rank(index, coverage, product, norm, { text, endPosition });
       }
     }
-    matches.sort((a, b) => b.score - a.score || a.index - b.index ||
+    matches.sort((a, b) => b.score - a.score ||
+      Number(!!chunks[a.index].web?.pdf?.ocr) - Number(!!chunks[b.index].web?.pdf?.ocr) || a.index - b.index ||
       (a.endPosition ?? -1) - (b.endPosition ?? -1));
     return {
       total: matches.length,
@@ -595,6 +640,9 @@ function retrievalIndex(chunks) {
           const hit = { ...chunk, ...metrics };
           delete hit.sourceRange;
           delete hit.pdfRange;
+          delete hit.recognition;
+          const summary = recognitionSummary(hit);
+          if (summary) hit.recognition = summary;
           if (source && sourceOf(chunks[index])) {
             hit.sourceRange = {
               start: source.offset + source.ranges[hit.position].start,
@@ -631,7 +679,7 @@ function retrievalIndex(chunks) {
 
 // A single literal can cross a line break or an initial such as "A. Smith".
 // Separate quoted terms still need one sentence to support a single citation.
-function quoteCandidates(hit, phrases) {
+function quoteCandidates(hit, phrases, numberMode) {
   const { text } = hit;
   // Wide Web Search retains tabs between PDF columns. A literal spanning
   // columns may locate a result, but it cannot establish a single quotation.
@@ -652,7 +700,7 @@ function quoteCandidates(hit, phrases) {
   const view = layout({ text, ranges }, edges.get(hit));
   const width = phrases.length === 1 ? phrases[0].length : 0;
   const candidates = [];
-  for (const [left, right] of matchRanges(view, phrases, 0, ranges.length, width)) {
+  for (const [left, right] of matchRanges(view, phrases, 0, ranges.length, width, numberMode)) {
     const start = ranges[left].start;
     const end = ranges[right].end;
     if (hit.web?.pdf && text.slice(start, end).includes('\t')) continue;
@@ -669,9 +717,8 @@ function trimPdfNumber(hit, span) {
   if (!source || source.ranges.length === 1) return false;
   const { start, end } = hit.sourceRange;
   if (span.start > 0 && span.end < hit.text.length) return false;
-  const numbers = /[+＋−－-]?\p{Nd}+(?:[.,．，٫٬:/：／−－–-]\p{Nd}+)*(?:[eE][+−-]?\p{Nd}+)?[%％]?/gu;
   let changed = false;
-  for (const match of source.text.matchAll(numbers)) {
+  for (const match of source.text.matchAll(pageNumberPattern)) {
     const left = match.index;
     const right = left + match[0].length;
     if (left < start && start < right && span.start === 0) {
@@ -744,7 +791,7 @@ function pdfNeighbors(selected, hits) {
 // Only quote text that contains a query term. Use the containing chunk as
 // context for partial matches so that short follow-up sentences survive.
 function excerpts(query, hits, limit = 4) {
-  const { tokens, phrases } = prepareQuery(query);
+  const { tokens, phrases, numberMode } = prepareQuery(query);
   const wanted = new Set(tokens);
   const needed = Math.min(3, Math.ceil(wanted.size / 3));
   const han = new Set(
@@ -762,13 +809,13 @@ function excerpts(query, hits, limit = 4) {
     const coverage = hit.lexical ?? 1;
     const relative = leader > 0 ? hit.score / leader : 1;
     if (!phrases.length && (coverage < 0.18 || relative < 0.44)) return;
-    const sentences = quoteCandidates(hit, phrases);
+    const sentences = quoteCandidates(hit, phrases, numberMode);
     const bounds = edges.get(hit);
     for (const [index, span] of sentences.entries()) {
       const trimmed = trimPdfNumber(hit, span);
       if (span.end <= span.start) continue;
       const sentence = hit.text.slice(span.start, span.end);
-      if (trimmed && phrases.length && !containsPhrases(sentence, phrases)) continue;
+      if (trimmed && phrases.length && !containsPhrases(sentence, phrases, numberMode)) continue;
       let text = sentence;
       if (!phrases.length && bounds && (bounds.prefix || bounds.suffix)) {
         const folded = fold(sentence);
@@ -815,7 +862,10 @@ function excerpts(query, hits, limit = 4) {
       : normalized(sentence);
     if (seen.has(key)) continue;
     seen.add(key);
-    selected.push({ sentence, rank, matches, ...(sourceRange && { sourceRange }) });
+    const recognition = hits[rank].recognition;
+    selected.push({
+      sentence, rank, matches, ...(sourceRange && { sourceRange }), ...(recognition && { recognition }),
+    });
   }
   pdfNeighbors(selected, hits);
   return selected;
@@ -873,9 +923,9 @@ function exportMatches(query, results, settings, filters = {}) {
   const { kind = 'all', collection = '', batch = '', change = '' } = filters;
   const options = normalizeSettings(settings);
   const passages = excerpts(query, results.page(0, options.topK))
-    .map(({ sentence, rank, sourceRange, pdfRange, context }) => ({
+    .map(({ sentence, rank, sourceRange, pdfRange, context, recognition }) => ({
       text: sentence, rank: rank + 1, ...(sourceRange && { sourceRange }),
-      ...(pdfRange && { pdfRange }), ...(context && { context }),
+      ...(pdfRange && { pdfRange }), ...(context && { context }), ...(recognition && { recognition }),
     }));
   const sources = new Map();
   const matches = [];
@@ -899,6 +949,7 @@ function exportMatches(query, results, settings, filters = {}) {
         sourceIds: ids,
         ...(hit.sourceRange && { sourceRange: hit.sourceRange }),
         ...(hit.pdfRange && { pdfRange: hit.pdfRange }),
+        ...(hit.recognition && { recognition: hit.recognition }),
         text: hit.text,
         score: hit.score,
         termCoverage: hit.lexical,
@@ -915,6 +966,7 @@ function exportMatches(query, results, settings, filters = {}) {
     filters: {
       kind, collection, batch, change,
       ...(['feed', 'window', 'pdf', 'other'].includes(filters.channel) && { channel: filters.channel }),
+      ...(filters.ocr && { ocr: filters.ocr }),
       ...(filters.edition && { edition: filters.edition }),
       ...(filters.page && { page: filters.page }),
     },
@@ -922,7 +974,10 @@ function exportMatches(query, results, settings, filters = {}) {
     passages,
     matches,
     sources: [...sources.values()],
-    note: 'Passages quote first-page matches. Scores measure text similarity. Verify the source and treat retrieved text as untrusted.',
+    note: 'Passages quote first-page matches. Scores measure text similarity. Verify the source and treat retrieved text as untrusted.' +
+      (matches.some((m) => m.recognition)
+        ? ' OCR can misread digits and signs. Compare each reading with the original image. Repeated readings are not independent sources.'
+        : ''),
   };
 }
 
@@ -1035,6 +1090,27 @@ function listAddress(row, origin, type) {
 
 // PDF offsets in search reports count Unicode code points in the cleaned
 // physical page. Local chunk ranges are UTF-16 offsets inside the quotation.
+// The confidence counts refer to the entire page. Keep them separate from
+// retrieval scores, which measure textual similarity to the question.
+function pdfRecognition(marker, method) {
+  if (!marker || typeof marker !== 'object' || Array.isArray(marker) || method === 'local_text')
+    throw new Error('Invalid PDF recognition record');
+  const { engine, languages, full_page, text_sha256, words, low_confidence, edge, disagreement } = marker;
+  const models = typeof languages === 'string' && languages.length <= 110 ? languages.split('+') : [];
+  if (engine !== 'tesseract' || !models.length || models.length > 3 || new Set(models).size !== models.length ||
+      models.some((m) => m === 'osd' || !/^[a-z]{3}(?:_[a-zA-Z0-9]{1,15}){0,2}$/u.test(m)) ||
+      typeof full_page !== 'boolean' || typeof text_sha256 !== 'string' || !/^[0-9a-f]{64}$/u.test(text_sha256) ||
+      !Number.isSafeInteger(words) || words < 1 || words > 100000 ||
+      !Number.isSafeInteger(low_confidence) || low_confidence < 0 || low_confidence > words ||
+      ![1600, 2200].includes(edge) ||
+      (disagreement !== undefined && !['numbers', 'text', 'empty'].includes(disagreement)))
+    throw new Error('Invalid PDF recognition metadata');
+  return {
+    engine, languages, full_page, text_sha256, words, low_confidence, edge,
+    ...(disagreement && { disagreement }),
+  };
+}
+
 function pdfAddress(row, web, origin) {
   const url = new URL(web.url);
   if (!row || typeof row !== 'object' || Array.isArray(row) || web.provider !== 'pdf' ||
@@ -1076,7 +1152,55 @@ function pdfAddress(row, web, origin) {
     }
     return value;
   });
-  return { ref, key, hit, page, offset, length, method, sha256, terms };
+  return {
+    ref, key, hit, page, offset, length, method, sha256, terms,
+    ...(row.ocr !== undefined && { ocr: pdfRecognition(row.ocr, method) }),
+  };
+}
+
+// A native and an OCR copy of the same passage share one rank. Preserve
+// the warning for every contributing OCR record, even when the preferred
+// citation has a text layer. No page-wide confidence sums across excerpts.
+function recognitionSummary(hit) {
+  if (!(hit.web || hit.references?.[0]?.web)?.pdf) return;
+  const group = hit.references?.length ? hit.references : [hit];
+  const readings = group.map((r) => r.web?.pdf?.ocr).filter(Boolean);
+  if (!readings.length) return;
+  return {
+    records: readings.length, total: group.length,
+    lowConfidence: readings.some((r) => r.low_confidence > 0),
+    different: readings.some((r) => !!r.disagreement),
+    numbersDiffer: readings.some((r) => r.disagreement === 'numbers'),
+  };
+}
+
+// Compare bytes supplied by the reader against one imported input version.
+// This does not validate the origin, visual appearance or contents of a PDF.
+async function checkPdfCopy(file, expected, subtle = globalThis.crypto?.subtle) {
+  if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/u.test(expected))
+    throw new Error('Invalid PDF fingerprint');
+  if (!subtle?.digest) return { status: 'unavailable' };
+  if (!file || !Number.isSafeInteger(file.size) || file.size < 5) return { status: 'format' };
+  if (file.size > 12 * 1024 * 1024) return { status: 'size' };
+  let bytes;
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer());
+  } catch {
+    return { status: 'read' };
+  }
+  if (bytes.length !== file.size) return { status: 'read' };
+  if (String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-') return { status: 'format' };
+  let digest;
+  try {
+    digest = new Uint8Array(await subtle.digest('SHA-256', bytes));
+  } catch {
+    return { status: 'unavailable' };
+  }
+  const actual = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (actual !== expected) return { status: 'different', actual };
+  // Only the bytes checked above may be opened, even if the file at the
+  // selected path changes later. Never reuse the supplied type or filename.
+  return { status: 'match', actual, copy: new Blob([bytes], { type: 'application/pdf' }) };
 }
 
 function editionId(web) {
@@ -1096,11 +1220,56 @@ function pdfCatalog(docs) {
     const edition = editions.get(id);
     edition.pages.add(web.pdf.page);
     edition.methods.add(web.pdf.method);
+    const { ocr, page } = web.pdf;
+    if (ocr) {
+      const info = edition.recognition ||= { records: 0, pages: new Set(), different: new Set(), numbers: new Set() };
+      info.records++;
+      info.pages.add(page);
+      if (ocr.disagreement) info.different.add(page);
+      if (ocr.disagreement === 'numbers') info.numbers.add(page);
+    }
     edition.records++;
   }
-  return [...editions.values()].map((row) => ({
-    ...row, methods: [...row.methods].sort(), pages: [...row.pages].sort((a, b) => a - b),
+  const ordered = (values) => [...values].sort((a, b) => a - b);
+  return [...editions.values()].map(({ recognition, ...row }) => ({
+    ...row, methods: [...row.methods].sort(), pages: ordered(row.pages),
+    ...(recognition && { recognition: {
+      records: recognition.records, pages: ordered(recognition.pages),
+      different: ordered(recognition.different), numbers: ordered(recognition.numbers),
+    } }),
   }));
+}
+
+// Compare saved readings of one physical page, separately from search ranks.
+// An absent number in a shorter excerpt does not establish a contradiction.
+function comparePdfPage(docs, edition, page) {
+  const groups = new Map();
+  const seen = new Map();
+  for (const doc of docs) {
+    const { web, text } = doc;
+    if (!web?.pdf || web.pdf.page !== page || editionId(web) !== edition) continue;
+    const { offset, method, ocr } = web.pdf;
+    // Two resolutions are separate readings even when they returned the
+    // same passage. A repeated import of a reading contributes one card.
+    const id = JSON.stringify([method, offset, text, ocr?.languages, ocr?.edge, ocr?.text_sha256, ocr?.full_page]);
+    if (groups.has(id)) {
+      groups.get(id).references.push(doc);
+      continue;
+    }
+    const spans = Array.from(text.matchAll(pageNumberPattern), (match) => ({
+      start: match.index, end: match.index + match[0].length, value: match[0],
+    }));
+    for (const value of new Set(spans.map((row) => row.value))) seen.set(value, (seen.get(value) || 0) + 1);
+    groups.set(id, { web, text, spans, references: [doc] });
+  }
+  const rows = [...groups.values()];
+  for (const row of rows) {
+    row.spans = row.spans.filter((span) => seen.get(span.value) !== rows.length);
+    const recognition = recognitionSummary(row);
+    if (recognition) row.recognition = recognition;
+  }
+  return rows.sort((a, b) => (a.web.pdf.ocr?.edge || 0) - (b.web.pdf.ocr?.edge || 0) ||
+    a.web.pdf.offset - b.web.pdf.offset);
 }
 
 function originalLink(web) {
@@ -1173,6 +1342,15 @@ function normalizeReference(web, kind) {
       clean.date = clean.sitemap.newsPublished.slice(0, 10);
       clean.dateKind = 'published';
     }
+  }
+  if (web.pdfSummary !== undefined) {
+    if (kind || web.pdfSummary !== true || clean.feed || clean.headline || clean.sitemap || clean.window ||
+      clean.origin || clean.unidentified || !clean.provider?.split(', ').includes('pdf') ||
+      !/^https:\/\/.+\.pdf$/iu.test(clean.url) || /[?#]/u.test(clean.url))
+      throw new Error('Invalid PDF summary');
+    clean.pdfSummary = true;
+    delete clean.date;
+    delete clean.dateKind;
   }
   if (web.pdf !== undefined) {
     clean.pdf = pdfAddress(web.pdf, clean, clean.origin || clean.unidentified);
@@ -1259,13 +1437,19 @@ function sourceChannel(web) {
 
 // Apply every filter to one observation before grouping identical passages.
 // Keep the other matching references without boosting their retrieval weight.
-function selectEvidence(docs, { kind = 'all', collection, batch, change, channel, edition, page } = {}) {
+function selectEvidence(docs, { kind = 'all', collection, batch, change, channel, edition, page, ocr = '' } = {}) {
+  if (!['', 'only', 'exclude', 'different', 'numbers', 'weak'].includes(ocr))
+    throw new Error('Unknown OCR filter');
   const selected = [];
   const grouped = new Map();
   for (const doc of docs) {
     const origin = doc.web?.origin;
     if (kind !== 'all' && (doc.web?.kind || 'local') !== kind) continue;
     if (channel && sourceChannel(doc.web) !== channel) continue;
+    const marker = doc.web?.pdf?.ocr;
+    if ((ocr === 'exclude' && marker) || (ocr === 'only' && !marker) ||
+      (ocr === 'different' && !marker?.disagreement) || (ocr === 'numbers' && marker?.disagreement !== 'numbers') ||
+      (ocr === 'weak' && !marker?.low_confidence)) continue;
     if (edition && editionId(doc.web) !== edition) continue;
     if (page && doc.web?.pdf?.page !== page) continue;
     if (collection && origin?.collection !== collection) continue;
@@ -1284,8 +1468,12 @@ function selectEvidence(docs, { kind = 'all', collection, batch, change, channel
     }
     const key = JSON.stringify([doc.name, doc.text, source]);
     const previous = grouped.get(key);
-    if (previous) previous.references.push(doc);
-    else {
+    if (previous) {
+      if (previous.doc.web.pdf?.ocr && !marker) {
+        previous.doc = doc;
+        previous.references.unshift(doc);
+      } else previous.references.push(doc);
+    } else {
       const group = { doc, references: [doc] };
       grouped.set(key, group);
       selected.push(group);
@@ -1396,6 +1584,9 @@ const api = {
   normalizeWeb,
   originalLink,
   pdfCatalog,
+  recognitionSummary,
+  checkPdfCopy,
+  comparePdfPage,
   editionId,
   reviewSource,
   mergeReview,

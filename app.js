@@ -73,6 +73,7 @@
   const channelScope = $('#channel-scope');
   const pdfScope = $('#pdf-scope');
   const pdfPage = $('#pdf-page');
+  const ocrScope = $('#ocr-scope');
   let editions = [];
   const roundScope = $('#round-scope');
   const changeScope = $('#change-scope');
@@ -213,7 +214,22 @@
   }
 
   function evidenceLabel(web) {
-    return web.pdf ? pdfMethod(web.pdf.method) : labels[web.kind];
+    if (!web.pdf) return labels[web.kind];
+    return pdfMethod(web.pdf.method) + (web.pdf.ocr ? ' · OCR' : '');
+  }
+
+  function recognitionNote(info) {
+    const label = info.total > info.records
+      ? t('OCR in ' + info.records + ' of ' + info.total + ' records. ',
+        info.total + ' 条记录中有 ' + info.records + ' 条来自 OCR。')
+      : t('Machine reading. ', '机器识别。');
+    const status = info.numbersDiffer
+      ? t('Number sequences differ between readings. ', '两次识别的数字序列有差异。')
+      : info.different ? t('Page readings differ. ', '两次识别的页内文字有差异。') : '';
+    const weak = info.lowConfidence
+      ? t('Some words on this page have low confidence. ', '本页有低置信度词。') : '';
+    const caution = t('Compare the original image before citing.', '引用前请核对原图。');
+    return element('span', label + status + weak + caution, 'ocr-note' + (info.numbersDiffer ? ' digits' : ''));
   }
 
   function pdfName(url) {
@@ -257,7 +273,252 @@
     pdfPage.value = number;
   }
 
-  function searchEdition(file) {
+  // A single temporary copy lives only in this tab. It never enters the
+  // workspace, search index, persistence layer or exported evidence.
+  const copyInput = $('#pdf-copy-file');
+  let requestedHash = '';
+  let copyState;
+  function resetCopy() {
+    if (copyState?.url) URL.revokeObjectURL(copyState.url);
+    copyState = undefined;
+  }
+
+  function showCopyState(node) {
+    const hash = node.dataset.digest;
+    const page = node.dataset.page;
+    const current = copyState?.hash === hash ? copyState : undefined;
+    const button = node.querySelector('button');
+    const status = node.querySelector('[role=status]');
+    const link = node.querySelector('a');
+    const active = current?.status === 'match';
+    const label = active ? t('Forget local copy', '移除临时副本') : t('Compare local PDF', '核对本地 PDF');
+    button.textContent = label;
+    button.setAttribute('aria-label', label + ' · ' + hash.slice(0, 12));
+    link.hidden = !active;
+    link.removeAttribute('href');
+    status.textContent = '';
+    status.classList.remove('error');
+    if (!current) return;
+    if (active) {
+      status.textContent = t(
+        'File hash matches. This checks the version only. Open trusted files in an up-to-date PDF viewer.',
+        '文件校验值相同，仅说明版本一致。请用更新过的阅读器打开可信文件。',
+      );
+      link.href = current.url + (page ? '#page=' + page : '');
+      link.textContent = page
+        ? t('Open local copy · page ' + page, '打开本地副本 · 第 ' + page + ' 页')
+        : t('Open local copy', '打开本地副本');
+      return;
+    }
+    const messages = {
+      waiting: t('Checking file on this device…', '正在本机核对文件…'),
+      different: t('File hash differs. Check that you chose the correct edition.', '文件校验值不同。请检查所选文件的版本。'),
+      format: t('Choose a file starting with %PDF-.', '请选择以 %PDF- 开头的文件。'),
+      size: t('PDF over 12 MiB. Compare the SHA-256 manually.', 'PDF 超过 12 MiB，请手动核对 SHA-256。'),
+      read: t('Cannot read this file. Choose it again or compare the SHA-256 manually.',
+        '无法读取文件，请重新选择或手动核对 SHA-256。'),
+      unavailable: t('Local comparison unavailable. Compare the SHA-256 manually.',
+        '此浏览器无法在本地核对文件，请手动比较 SHA-256。'),
+    };
+    status.textContent = messages[current.status];
+    if (current.status === 'waiting') return;
+    status.classList.add('error');
+    if (current.status === 'different') {
+      status.append(element('span', t('Selected SHA-256', '所选文件 SHA-256'), 'digest-label'),
+        element('code', current.actual));
+    }
+    status.append(element('span', t('Recorded SHA-256', '记录中的 SHA-256'), 'digest-label'),
+      element('code', hash));
+  }
+
+  function updateCopies() {
+    for (const node of $$('.local-copy')) showCopyState(node);
+  }
+
+  function copyControls(hash, page) {
+    const node = element('div', undefined, 'local-copy');
+    node.dataset.digest = hash;
+    if (page) node.dataset.page = String(page);
+    const button = action('', () => {
+      if (copyState?.hash === hash && copyState.url) {
+        resetCopy();
+        updateCopies();
+        return;
+      }
+      requestedHash = hash;
+      copyInput.value = '';
+      copyInput.click();
+    });
+    const link = element('a', '', 'source-link');
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const status = element('span', undefined, 'small');
+    status.setAttribute('role', 'status');
+    node.append(button, status, link);
+    showCopyState(node);
+    return node;
+  }
+
+  copyInput.addEventListener('change', async () => {
+    const file = copyInput.files[0];
+    const hash = requestedHash;
+    copyInput.value = '';
+    requestedHash = '';
+    if (!file || !hash || !editions.some((file) => file.sha256 === hash)) return;
+    resetCopy();
+    const request = { hash, status: 'waiting' };
+    copyState = request;
+    updateCopies();
+    try {
+      const { status, actual, copy } = await core.checkPdfCopy(file, hash);
+      if (copyState !== request) return;
+      copyState = { hash, status, actual, ...(copy && { url: URL.createObjectURL(copy) }) };
+    } catch {
+      if (copyState !== request) return;
+      copyState = { hash, status: 'unavailable' };
+    }
+    updateCopies();
+  });
+
+  const comparison = $('#page-comparison');
+  const comparePage = $('#compare-page');
+  const compareRows = $('#compare-rows');
+  const compareMore = $('#compare-more');
+  const recognizedEditions = new Map();
+  let comparisonFile;
+  let exampleDocs;
+  let comparisonRows = [];
+
+  function readingCard(row) {
+    const { text, web, spans, references } = row;
+    const { pdf } = web;
+    const scan = pdf.ocr;
+    const card = element('article');
+    card.tabIndex = -1;
+    const tag = scan ? ['OCR', scan.edge + ' px', scan.languages].join(' · ') : pdfMethod(pdf.method);
+    const meta = recordLabel(web) + ' · ' + t('Characters ', '字符位置 ') +
+      (pdf.offset + 1) + '–' + (pdf.offset + pdf.length);
+    card.append(element('h3', tag), element('p', meta, 'small'));
+    const passage = element('p', undefined, 'reading-text');
+    passage.dir = 'auto';
+    let cursor = 0;
+    for (const span of spans) {
+      passage.append(text.slice(cursor, span.start), element('mark', span.value));
+      cursor = span.end;
+    }
+    passage.append(text.slice(cursor));
+    card.append(passage);
+    if (scan) {
+      const count = scan.low_confidence + ' / ' + scan.words;
+      card.append(element('p', t('Low confidence on page · ', '全页低置信度词数 · ') + count, 'small'));
+    }
+    if (references.length > 1) {
+      const refs = element('details', undefined, 'pdf-origin');
+      refs.append(element('summary', t('Matching records · ', '相同读法的记录 · ') + references.length));
+      refs.addEventListener('toggle', () => {
+        if (!refs.open || refs.childElementCount > 1) return;
+        for (const ref of references) refs.append(element('p', discoveryLine(ref.web), 'small'));
+      });
+      card.append(refs);
+    }
+    return card;
+  }
+
+  function addReadings() {
+    const start = compareRows.childElementCount;
+    for (const row of comparisonRows.slice(start, start + 8)) compareRows.append(readingCard(row));
+    const count = compareRows.childElementCount;
+    compareMore.hidden = count === comparisonRows.length;
+    const n = comparisonRows.reduce((total, row) => total + row.references.length, 0);
+    const progress = count + ' / ' + comparisonRows.length;
+    const message = t(progress + ' readings shown · ' + n + ' saved records',
+      '已显示 ' + progress + ' 种读法，共 ' + n + ' 条记录');
+    const differ = comparisonRows.some((row) => row.recognition?.numbersDiffer);
+    $('#compare-count').textContent = message + (differ ? t(' · OCR numbers differ', ' · 两次识别的数字有差异') : '');
+    if (start) compareRows.children[start]?.focus();
+  }
+
+  function showReadings() {
+    const page = Number(comparePage.value);
+    comparisonRows = core.comparePdfPage(exampleDocs || state.docs, comparisonFile.id, page);
+    const prev = $('#compare-prev');
+    const next = $('#compare-next');
+    const focused = document.activeElement;
+    prev.disabled = comparePage.selectedIndex <= 0;
+    next.disabled = comparePage.selectedIndex >= comparisonFile.pages.length - 1;
+    if ((focused === prev && prev.disabled) || (focused === next && next.disabled)) comparePage.focus();
+    compareRows.replaceChildren();
+    addReadings();
+    const copy = $('#compare-copy');
+    copy.replaceChildren();
+    if (!exampleDocs && comparisonRows.some((row) => row.web.pdf.method !== 'local_text'))
+      copy.append(copyControls(comparisonFile.sha256, page));
+    comparison.scrollTop = 0;
+  }
+
+  function openComparison(file, page, sample) {
+    comparisonFile = file;
+    exampleDocs = sample;
+    $('#compare-example').hidden = !sample;
+    $('.compare-pager').hidden = !!sample;
+    $('#compare-help').hidden = !!sample;
+    comparison.setAttribute('aria-describedby', sample ? 'example-help' : 'compare-help');
+    $('#compare-version').textContent = pdfName(file.url) + ' · ' + new URL(file.url).host +
+      ' · SHA-256 ' + file.sha256.slice(0, 12);
+    comparePage.replaceChildren();
+    for (const number of file.pages)
+      comparePage.add(new Option(t('Page ' + number, '第 ' + number + ' 页'), String(number)));
+    comparePage.value = String(page);
+    showReadings();
+    comparison.showModal();
+    comparison.scrollTop = 0;
+    $('#compare-close').focus();
+  }
+
+  const exampleData = $('#ocr-example-data');
+  if (exampleData && comparison.showModal) {
+    const button = $('#try-scan');
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      const { lines, image, pdf } = JSON.parse(exampleData.textContent);
+      const { docs } = globalThis.parseWebSources(lines, core);
+      $('#compare-example img').alt = t('Project CN-8926, 12.70 mm, sample 156969',
+        '项目 CN-8926，修正值 12.70 毫米，样本编号 156969');
+      $('#compare-example img').src = image;
+      $('#compare-example a[download$=".pdf"]').href = pdf;
+      $('#compare-example a[download$=".jsonl"]').href = 'data:application/x-ndjson;charset=utf-8,' + encodeURIComponent(lines);
+      openComparison(core.pdfCatalog(docs)[0], 1, docs);
+    });
+  }
+
+  function compareAction(file, page) {
+    const label = t('Compare saved page excerpts', '对照同页摘录');
+    const button = action(label, () => openComparison(file, page), 'secondary compare-open');
+    button.setAttribute('aria-label', [label, pdfName(file.url), t('Page ', '页码 ') + page].join(' · '));
+    return button;
+  }
+
+  $('#compare-close').addEventListener('click', () => comparison.close());
+  comparison.addEventListener('close', () => {
+    if (comparison.open) return;
+    comparisonFile = undefined;
+    exampleDocs = undefined;
+    comparisonRows = [];
+    compareRows.replaceChildren();
+    $('#compare-copy').replaceChildren();
+    comparePage.replaceChildren();
+  });
+  comparePage.addEventListener('change', showReadings);
+  compareMore.addEventListener('click', addReadings);
+  for (const [id, step] of [['#compare-prev', -1], ['#compare-next', 1]]) {
+    $(id).addEventListener('click', () => {
+      comparePage.selectedIndex += step;
+      showReadings();
+    });
+  }
+
+  function searchEdition(file, mode = '') {
+    ocrScope.value = mode;
     scope.value = 'all';
     roundScope.value = changeScope.value = '';
     channelScope.value = 'pdf';
@@ -289,13 +550,31 @@
         const pageCount = file.pages.length;
         const pageList = file.pages.slice(0, 10).join(', ') + (pageCount > 10 ? ' …' : '');
         card.append(element('p', t('Pages with excerpts · ', '有摘录的页码 · ') + pageList, 'small'));
+        const scan = file.recognition;
+        if (scan) {
+          card.append(element('p', t(
+            scan.records + ' OCR excerpts across ' + scan.pages.length + ' pages',
+            scan.pages.length + ' 页中有 ' + scan.records + ' 条 OCR 摘录',
+          ), 'small'));
+          if (scan.numbers.length) {
+            const numbers = scan.numbers.slice(0, 10).join(', ') + (scan.numbers.length > 10 ? ' …' : '');
+            card.append(element('p', t('Number differences on pages ', '数字有差异的页码 · ') + numbers, 'ocr-note digits'));
+          }
+        }
         const search = action(t('Search these records', '在这些摘录中搜索'), () => searchEdition(file));
         const browse = action(t('View records · ', '查看记录 · ') + file.records, () => openLibrary(file.id));
-        for (const control of [search, browse]) {
+        const controls = [search, browse];
+        if (scan?.numbers.length) controls.push(action(
+          t('Check differing numbers', '复核数字差异'), () => searchEdition(file, 'numbers'),
+        ));
+        for (const control of controls) {
           control.setAttribute('aria-label', control.textContent + ' · ' + title.textContent +
             ' · ' + file.sha256.slice(0, 12));
           card.append(control);
         }
+        if (scan && comparison.showModal)
+          card.append(compareAction(file, scan.numbers[0] || scan.pages[0]));
+        if (file.methods.some((method) => method !== 'local_text')) card.append(copyControls(file.sha256));
         list.append(card);
         shown++;
       }
@@ -313,7 +592,12 @@
   }
 
   function renderOverview(keepPage = false) {
+    if (comparison.open) comparison.close();
     editions = core.pdfCatalog(state.docs);
+    recognizedEditions.clear();
+    for (const file of editions) if (file.recognition) recognizedEditions.set(file.id, file);
+    if (copyState && !editions.some((file) =>
+      file.sha256 === copyState.hash && file.methods.some((method) => method !== 'local_text'))) resetCopy();
     renderPdfOverview(keepPage);
     const totals = core.sourceOverview(state.docs);
     const kinds = $('#source-totals');
@@ -346,7 +630,7 @@
       for (const key of ['new_url', 'new_evidence', 'repeat']) {
         const open = action(changes[key] + ' · ' + row[key], () => {
           scope.value = 'all';
-          channelScope.value = '';
+          channelScope.value = ocrScope.value = '';
           roundScope.value = row.collection + '/' + row.batch;
           changeScope.value = key;
           refreshIndex();
@@ -366,7 +650,7 @@
     const [collection = '', batch = ''] = roundScope.value.split('/');
     return {
       kind: scope.value, collection, batch, change: changeScope.value, channel: channelScope.value,
-      edition: pdfScope.value, page: Number(pdfPage.value),
+      edition: pdfScope.value, page: Number(pdfPage.value), ocr: ocrScope.value,
     };
   }
 
@@ -376,10 +660,10 @@
       records = groups.reduce((n, group) => n + group.references.length, 0);
       distinct = groups.length;
     }
-    const count = (n) => n + (n === 1 ? ' source' : ' sources');
+    const count = (n) => n + (n === 1 ? ' record' : ' records');
     $('#origin-count').textContent = t(
       count(records) + ' selected · ' + count(distinct) + ' used for ranking',
-      '选中 ' + records + ' 份资料 · 去重后 ' + distinct + ' 份参与排序',
+      '选中 ' + records + ' 条记录 · 去重后 ' + distinct + ' 条参与排序',
     );
   }
 
@@ -396,7 +680,9 @@
       option.disabled = !!option.value && !channels.has(option.value);
     if (!showChannels || !channels.has(channelScope.value)) channelScope.value = '';
     refreshPdfFilters();
-    $('#origin-count').hidden = hide && !showChannels;
+    const showOCR = editions.some((file) => file.recognition) || !!ocrScope.value;
+    $('#ocr-field').hidden = !showOCR;
+    $('#origin-count').hidden = hide && !showChannels && !showOCR;
     $('#origin-controls').hidden = hide;
     if (hide) roundScope.value = changeScope.value = '';
     const groups = core.selectEvidence(state.docs, currentScope());
@@ -524,15 +810,21 @@
       }
       if (nextReview) setReview(nextReview);
       const duplicates = batch.docs.length - count;
+      const summaries = batch.review.filter((row) => row.source.pdfSummary).length;
+      const recognized = added.filter((doc) => doc.web.pdf?.ocr).length;
       webStatus(
         batch.lines + ' rows · ' + count + ' added (' + quotes + ' excerpts, ' +
           (count - quotes) + ' snippets) · ' + duplicates + ' duplicates · ' +
           batch.skipped + ' rows without usable text in Link review.' +
+          (summaries ? ' ' + summaries + ' PDF summaries for review. Import hits.jsonl for page excerpts.' : '') +
+          (recognized ? ' Added ' + recognized + ' OCR excerpts. Compare the original images.' : '') +
           (keepPDF ? ' PDF filters kept.' : '') +
           (batch.legacy ? ' Report ID missing. Round counts exclude these records.' : ''),
         '共 ' + batch.lines + ' 行，新增 ' + count + ' 份资料（' + quotes + ' 条摘录、' +
           (count - quotes) + ' 条摘要），跳过 ' + duplicates + ' 份重复资料。' +
           batch.skipped + ' 行无可用正文，可在线索复核中查看。' +
+          (summaries ? '其中有 ' + summaries + ' 条 PDF 汇总。导入 hits.jsonl 可查看分页摘录。' : '') +
+          (recognized ? '新增 ' + recognized + ' 条 OCR 摘录，请对照原图。' : '') +
           (keepPDF ? '已保留 PDF 筛选。' : '') +
           (batch.legacy ? '缺少报告编号，轮次统计不包含这些记录。' : ''),
       );
@@ -636,7 +928,9 @@
     if (web.pdf) {
       const pdf = web.pdf;
       const page = t('Physical page ' + pdf.page, '物理页码 ' + pdf.page);
-      return [ref, page, t('Hit #', '命中 #') + pdf.hit, pdf.sha256.slice(0, 12)].join(' · ');
+      const scan = pdf.ocr;
+      const image = scan ? 'OCR · ' + scan.languages + ' · ' + scan.edge + ' px' : '';
+      return [ref, page, image, t('Hit #', '命中 #') + pdf.hit, pdf.sha256.slice(0, 12)].filter(Boolean).join(' · ');
     }
     if (feed) {
       const warning = feed.unread === 'external'
@@ -695,6 +989,18 @@
       const hashLabel = pdf.method === 'local_text' ? t('Transcript SHA-256', '分页文字 SHA-256')
         : t('File SHA-256', '文件 SHA-256');
       detail.append(element('p', hashLabel), element('code', pdf.sha256));
+      const scan = pdf.ocr;
+      if (scan) {
+        const method = scan.full_page ? t('Full page', '整页识别') : t('No text layer found', '无可读文字层');
+        const counter = scan.low_confidence + ' / ' + scan.words;
+        const note = t('Page words below 60 confidence · ', '全页置信度低于 60 的词数 · ') + counter;
+        detail.append(
+          element('p', ['Tesseract', scan.languages, method, scan.edge + ' px'].join(' · ')),
+          element('p', note),
+          element('p', t('Recognized page text SHA-256', '本次识别的页内文字 SHA-256')),
+          element('code', scan.text_sha256),
+        );
+      }
       const range = (span) => span[0] === span[1] ? String(span[0]) : span.join('–');
       for (const term of pdf.terms) {
         let note = term.name;
@@ -709,6 +1015,7 @@
         'Page numbers follow file order. Compare the original, especially for scans and revised files.',
         '页码按文件顺序计算。扫描件或修订版本请对照原页。',
       ), 'small'));
+      if (pdf.method !== 'local_text') detail.append(copyControls(pdf.sha256, pdf.page));
       node.append(detail);
     }
   }
@@ -740,7 +1047,7 @@
       web.feed?.sha256, web.headline?.sha256, web.sitemap?.sha256, web.sitemap?.field,
       web.sitemap?.lastmod, web.sitemap?.newsPublished,
       web.pdf?.sha256, web.pdf?.method, web.pdf && pdfMethod(web.pdf.method),
-      web.pdf?.terms.map((term) => term.name).join(' '),
+      web.pdf?.terms.map((term) => term.name).join(' '), web.pdf?.ocr?.text_sha256,
     ].join(' ').normalize('NFKC').toLowerCase();
   }
 
@@ -766,6 +1073,12 @@
       : web.locator;
     const parts = [web.provider, web.publisher, date, web.resultId, locator].filter(Boolean);
     info.append(element('strong', evidenceLabel(web), 'source-kind'), link, parts.join(' · '));
+    const warning = core.recognitionSummary({ web, references });
+    if (warning) info.append(recognitionNote(warning));
+    if (web.pdf && comparison.showModal) {
+      const file = recognizedEditions.get(core.editionId(web));
+      if (file) info.append(compareAction(file, web.pdf.page));
+    }
     appendAddress(info, web, expanded.file);
     if (references.length > 1) {
       const details = element('details', undefined, 'origin-list');
@@ -917,7 +1230,9 @@
     const { source, name } = row;
     const card = element('article');
     const body = element('div');
-    const reason = {
+    const reason = source.pdfSummary
+      ? t('PDF summary. Import hits.jsonl to see page excerpts.', 'PDF 汇总。导入 hits.jsonl 可查看分页摘录。')
+      : {
       metadata: t('Title or metadata only', '仅标题或元数据'),
       directory: t('Directory entry', '目录条目'),
       link: t('Link only', '仅链接'),
@@ -1388,6 +1703,7 @@
       if (sourceRange) citation.title = locationLabel(sourceRange, pdfRange);
       citation.setAttribute('aria-label', label + ' · ' + sentence.slice(0, 80));
       p.append(citation);
+      if (source.recognition) p.append(recognitionNote(source.recognition));
       showContext('before');
       showContext('after');
       body.append(p);
@@ -1519,7 +1835,7 @@
     pdfPage.value = '';
     refreshIndex();
   });
-  for (const selector of [scope, roundScope, changeScope, channelScope, pdfPage])
+  for (const selector of [scope, roundScope, changeScope, channelScope, pdfPage, ocrScope])
     selector.addEventListener('change', refreshIndex);
   $('#filter-docs').addEventListener('input', () => filterDocs());
   $('#browse-library').addEventListener('click', () => openLibrary());

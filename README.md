@@ -1,21 +1,40 @@
 # Local RAG Studio
 
-[中文使用说明](docs/zh.md) · [Download 1.6.0](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.6.0/dist/Local-RAG-Studio-1.6.0.zip) · [Checksums](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.6.0/dist/SHA256SUMS.txt) · [Release notes](docs/releases/v1.6.0.md) · [Retrieval benchmark](docs/retrieval.md)
+[中文使用说明](docs/zh.md) · [Download 1.7.0](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.7.0/dist/Local-RAG-Studio-1.7.0.zip) · [Checksums](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.7.0/dist/SHA256SUMS.txt) · [Release notes](docs/releases/v1.7.0.md) · [Retrieval benchmark](docs/retrieval.md)
 
 Search documents and compare evidence from several web searches in your browser. Each citation links to the original text and its chunk numbers. The app uses a local text index and quotes matching sentences. It needs no account, API key, remote model or server.
 
 ## Try it offline
 
-1. Download the [standalone ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.6.0/dist/Local-RAG-Studio-1.6.0.zip), extract it and open `Local-RAG-Studio.html`. The interface follows your browser language. Select **中文** or **English** to change it.
+1. Download the [standalone ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.7.0/dist/Local-RAG-Studio-1.7.0.zip), extract it and open `Local-RAG-Studio.html`. The interface follows your browser language. Select **中文** or **English** to change it.
 2. Choose **Import web evidence** and select [examples/hits.jsonl](examples/hits.jsonl). The fictional station in this file appears in two search rounds. You should see nine sources and eight distinct entries used for ranking in an empty library.
 3. In **Source overview**, select **Additional evidence** under R2. Search for `"7.2 m/s"`. Select the citation to see the sentence highlighted in the original record `R2 #1`.
 4. Choose **Compare all 3 records for this URL in the library** to see the earlier `6.5 m/s` reading and the revised text. In a real search the same page may return different snippets for different queries. Check the publisher before concluding the page changed.
 
 You can also open `index.html` with the four source scripts beside it. For a local HTTP server, run `python -m http.server 8080 --bind 127.0.0.1` in this directory and visit `http://127.0.0.1:8080/`.
 
+## Check a missing decimal point
+
+Open `Local-RAG-Studio.html` and choose **Try a sample · The missing decimal point**. A detail from the original scan shows 12.70 mm. One OCR pass returned 1270. The demonstration stays outside your library. The standalone build includes the original PDF and its two saved readings. For the source checkout, run `node scripts/package.cjs` and open the HTML under `dist` to use the built-in sample.
+
+1. Choose **Download readings**, close the sample and select **Import web evidence**. Pick `decimal-passages.jsonl`, also available in [examples](examples/decimal-passages.jsonl). Both records come from the same physical page. Their search terms include a known transcription error selected to demonstrate disagreement.
+2. Under **Image text (OCR)** select **Numbers differ**. Search for `"1270"`. Select **Compare saved page excerpts** on the matching evidence card. The comparison includes **all imported records for this edition and page**, even when a search filter or query omitted the other reading. Gold highlights number strings absent from at least one saved reading. Excerpt boundaries can also differ.
+3. Choose **Compare local PDF** and select [OCR-Decimal.pdf](examples/OCR-Decimal.pdf). A matching file unlocks a local link with the physical page number. Reader support for page links varies. **Forget local copy** clears the link.
+4. For a separate correction on a later page, import [ocr-passages.jsonl](examples/ocr-passages.jsonl) and compare pages 2 and 3 of [OCR-Observations.pdf](examples/OCR-Observations.pdf). The first reading is 21.75 mm. The correction is 19.50 mm. Both examples are fictional. The `example.org` addresses are placeholders.
+
+### What an OCR warning means
+
+- **OCR excerpts only** and **Exclude tagged OCR** apply before identical passages are grouped. Only saved evidence with an OCR tag is subject to these filters. Older imports can lack tags. Use the original `hits.jsonl` in a fresh workspace if a previous version stripped them.
+- **Any disagreement** includes differences in text, numbers or availability of a reading. **Low confidence on page** means some word on that page scored below 60. Neither a high score nor agreement between two renderings establishes correctness.
+- Excerpts at the same position sharing the same input, provenance type and text can share a rank. An available untagged copy leads that group. Repeated OCR readings of one file are dependent observations. Exported passages and matches carry `recognition` summaries. Each tagged observation retains `sources[].web.pdf.ocr`, including the recognized page text hash and rendering size.
+- The optional local comparison uses Web Crypto to check the selected file's SHA-256 against the recorded edition. It accepts PDFs up to 12 MiB starting with `%PDF-`, keeps one matching copy in memory and drops it on replacement or reload. The file contents stay out of exports and browser storage. A matching hash alone says nothing about the document's origin, safety or interpretation. Open trusted files with an up-to-date reader.
+- This app reads saved search evidence. Run OCR in [Wide Web Search](https://github.com/hzh6767/ai-trend-portfolio/blob/wide-web-search-v1.11.0/skills/wide-web-search/references/ocr.md). Detailed PDF summaries in `results.jsonl` go to **Link review** because they lack the individual citation positions. Use `hits.jsonl` for retrieval.
+
+If a browser cannot read the PDF or Web Crypto is unavailable, the message includes the complete recorded SHA-256. For the sample, run `Get-FileHash -Algorithm SHA256 ./OCR-Decimal.pdf` in PowerShell, `shasum -a 256 OCR-Decimal.pdf` on macOS or `sha256sum OCR-Decimal.pdf` on Linux from the folder containing the PDF. Compare all 64 hex digits, ignoring letter case. A mismatch leaves the local link disabled.
+
 ## Review a web search
 
-[Wide Web Search 1.10](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.10.0) writes `hits.jsonl` for each search and can combine saved reports. Here is how to recreate the sample with its standalone Python program. The demo and combine commands make no network requests.
+[Wide Web Search 1.11](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.11.0) writes `hits.jsonl` for each search and can combine saved reports. Here is how to recreate the sample with its standalone Python program. The demo and combine commands make no network requests.
 
 ~~~sh
 python wide-web-search.pyz demo --discovery --out research/first
@@ -87,9 +106,10 @@ If two edits conflict, a saved workspace disappears or a save cannot be parsed, 
 
 Search with a word, a question or a phrase like `"privacy notice"`. Quoted phrases can span chunk boundaries in one document, even with zero overlap. The search folds case, compatible Unicode forms and whitespace. Use a full ISO date such as `2024-06-25` or a number such as `1935.3` alone to match it as a whole. For example, a cut inside `1935.32` cannot turn it into a hit for `1935.3`.
 
+- Search for `12.70` to include `−12.70%` or a reading printed next to a common unit such as `12.70mm`. A citation can cross a passage boundary to keep the sign and attached unit. Use `"12.70"` to exclude adjoining signs and percentages. To search for a unit as well, keep the spelling and spacing of the original, for example `"12.70mm"` or `"12.70 mm"`. Preserve the decimal separator and minus sign. The matcher does not convert units or infer a number's locale.
 - A citation like `#2–3` spans chunks 2 and 3. **Inspect in library** shows one continuous passage without repeating the overlap. **Next** moves past the range. In exported matches, `chunk` is the first chunk and optional `endChunk` is the last, both numbered from one. Search retains the original internal whitespace. For example, an unquoted search finds `astronomy` across a cut and ignores a fragment such as `API` at a cut inside `APIary`.
 - For both `passages` and `matches`, `sourceRange` points into the **saved source text**. Use `doc.text.slice(start, end)` in JavaScript. These zero-based UTF-16 offsets exclude the end and preserve CRLF. For a web snippet they refer to the imported snippet. For PDF passages, `pdfRange.page` numbers physical pages from one. Its `start` and `end` count Unicode code points in the cleaned page text, starting at zero and excluding the end. Use `Array.from(pageText).slice(start, end).join('')` in JavaScript. `sources[].web.pdf.offset` and `length` locate the full imported excerpt in the same units. A separate `web.feed.start` and `length` locate a preview in the publisher's parsed field and count Unicode code points. These positions can differ for emoji and supplementary characters.
-- For several quoted phrases, one chunk can contain them all. A match that needs a range must fit within one chunk length of normalized text, extended if necessary to the length of the quoted terms with spaces. No range crosses a document or a missing chunk. An automatic excerpt must contain the phrases in one sentence. A single quoted phrase can itself cross a line or sentence break. Check the [worked example](docs/releases/v1.6.0.md) to try it.
+- For several quoted phrases, one chunk can contain them all. A match that needs a range must fit within one chunk length of normalized text, extended if necessary to the length of the quoted terms with spaces. No range crosses a document or a missing chunk. An automatic excerpt must contain the phrases in one sentence. A single quoted phrase can itself cross a line or sentence break. Check the [worked example](docs/releases/v1.7.0.md) to try it.
 - **Chunks per page** sets the number of top chunks used to extract up to four passages. All matching chunks remain accessible through **Next** and **Previous**. A citation always returns to its source on the first page.
 - **Term coverage weight** balances coverage of the query terms against TF-IDF cosine similarity. Both scores use an inverted index. Rare terms carry more weight, and repeating a word does not increase coverage. Adjacent content words affect cosine similarity. A high score indicates text similarity. It cannot establish that the source is true.
 - **Passages** require enough matching text in the sentence and its context. Partial matches can appear in the evidence list even if the answer panel stays empty. Short Chinese searches use individual characters. Longer ones prioritize adjacent pairs and ignore common question words.

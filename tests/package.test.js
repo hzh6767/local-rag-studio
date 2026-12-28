@@ -23,3 +23,14 @@ test('the portable build includes the license and a restrictive resource policy'
   assert.doesNotMatch(html, /<script[^>]+src=/i);
   assert.doesNotMatch(html, /<link[^>]+href="https?:/i);
 });
+
+test('the built-in demonstration embeds only the allowlisted fictional readings, preview and original', () => {
+  const example = (name) => fs.readFileSync(path.join(__dirname, '..', 'examples', name));
+  const html = portable();
+  const raw = /<script type="application\/json" id="ocr-example-data">([^<]+)<\/script>/u.exec(html)[1];
+  const { lines, image, pdf } = JSON.parse(raw);
+  assert.equal(lines, example('decimal-passages.jsonl').toString('utf8').replace(/\r\n/g, '\n'));
+  assert.equal(image, 'data:image/png;base64,' + example('decimal-detail.png').toString('base64'));
+  assert.equal(pdf, 'data:application/pdf;base64,' + example('OCR-Decimal.pdf').toString('base64'));
+  assert.ok(!raw.includes('observations.pdf'));
+});

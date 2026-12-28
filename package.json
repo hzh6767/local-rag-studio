@@ -1,10 +1,10 @@
 {
   "name": "local-rag-studio",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "A local-first RAG workspace with ingestion, hybrid retrieval, citations, and evaluation",
   "main": "rag-core.js",
   "scripts": {
-    "test": "node --check app.js && node tests/rag-core.test.js && node --test tests/workspace.test.js tests/retrieval.test.js tests/measure.test.js tests/web-sources.test.js tests/package.test.js && node scripts/measure-boundaries.cjs && node scripts/measure-pdf.cjs && node tests/browser.cjs",
+    "test": "node --check app.js && node tests/rag-core.test.js && node --test tests/workspace.test.js tests/retrieval.test.js tests/measure.test.js tests/web-sources.test.js tests/package.test.js && node scripts/measure-boundaries.cjs && node scripts/measure-pdf.cjs && node scripts/measure-readings.cjs && node tests/browser.cjs",
     "package": "node scripts/package.cjs"
   },
   "keywords": ["rag", "retrieval", "local-first", "offline", "browser"],

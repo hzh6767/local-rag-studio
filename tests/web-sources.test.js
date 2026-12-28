@@ -764,8 +764,8 @@ test('PDF term labels, hashes and URLs never become retrieval text', () => {
   for (const term of ['termNotInQuote', raw.pdf.sha256, 'july']) assert.equal(selectedSearch(docs, term).total, 0);
 });
 
-function pdfSearch(docs, query) {
-  const chunks = core.selectEvidence(docs).flatMap(({ doc, references }) =>
+function pdfSearch(docs, query, filters) {
+  const chunks = core.selectEvidence(docs, filters).flatMap(({ doc, references }) =>
     core.splitPassages(doc.text, 480).map((chunk) => ({
       ...chunk, web: doc.web, references, documentId: doc.id,
     })),
@@ -902,5 +902,227 @@ test('never present a cut PDF measurement as a shorter number in a citation', ()
         }
       }
     }
+  }
+});
+
+function scanned(overrides = {}, fields = {}) {
+  const raw = pdfRecord({ method: 'local_pdf', ...overrides });
+  raw.pdf.ocr = {
+    engine: 'tesseract', languages: 'chi_sim+eng', full_page: true, edge: 1600,
+    text_sha256: 'e'.repeat(64), words: 18, low_confidence: 2, ...fields,
+  };
+  return raw;
+}
+
+test('OCR markers survive import, normalization, workspace and all ranked exports', () => {
+  const first = scanned({ batch: 'R1', hit: 2 }, { disagreement: 'numbers' });
+  const second = scanned({ batch: 'R2', hit: 7 }, { disagreement: 'numbers', edge: 2200 });
+  const docs = combine([], pack(first, second));
+  assert.deepEqual(docs.map((d) => d.web.pdf.ocr), [first.pdf.ocr, second.pdf.ocr]);
+  first.pdf.ocr.words = 500;
+  assert.equal(docs[0].web.pdf.ocr.words, 18);
+  const results = pdfSearch(docs, '"HF-27"', { ocr: 'numbers' });
+  const report = core.exportMatches('"HF-27"', results, {}, { ocr: 'numbers' });
+  assert.equal(report.total, 1);
+  assert.equal(report.filters.ocr, 'numbers');
+  const status = { records: 2, total: 2, lowConfidence: true, different: true, numbersDiffer: true };
+  assert.deepEqual(report.matches[0].recognition, status);
+  assert.deepEqual(report.passages[0].recognition, status);
+  assert.equal(report.passages[0].pdfRange.page, 3);
+  assert.deepEqual(report.sources.map((s) => s.web.pdf.ocr.edge), [1600, 2200]);
+  assert.match(report.note, /OCR/);
+  assert.deepEqual(core.pdfCatalog(docs)[0].recognition, { records: 2, pages: [3], different: [3], numbers: [3] });
+  for (const key of ['tesseract', 'chi_sim', 'e'.repeat(64), 'numbers'])
+    assert.equal(pdfSearch(docs, key).total, 0);
+});
+
+test('one rank for equal text on the same input and page, with the text layer first in any import order', () => {
+  const original = pdfRecord({ hit: 1, method: 'local_pdf', batch: 'R1' });
+  const reading = scanned({ hit: 2, ref: 'P2', batch: 'R2' }, { disagreement: 'numbers' });
+  for (const pair of [[original, reading], [reading, original]]) {
+    const docs = pack(...pair).docs;
+    const groups = core.selectEvidence(docs);
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].references.length, 2);
+    assert.equal(groups[0].doc.web.pdf.hit, 1);
+    assert.equal(groups[0].references[0].web.pdf.hit, 1);
+    const result = pdfSearch(docs, 'HF-27');
+    assert.equal(result.total, 1);
+    const first = result.page(0)[0];
+    assert.equal(first.web.pdf.ocr, undefined);
+    assert.equal(first.recognition.total, 2);
+    assert.equal(first.recognition.records, 1);
+    assert.equal(first.recognition.numbersDiffer, true);
+    const file = core.pdfCatalog(docs)[0];
+    for (const [ocr, hit] of [['only', 2], ['exclude', 1], ['numbers', 2], ['different', 2], ['weak', 2]]) {
+      const filters = { edition: file.id, page: 3, ocr };
+      const report = core.exportMatches('HF-27', pdfSearch(docs, 'HF-27', filters), {}, filters);
+      assert.equal(report.sources.length, 1);
+      assert.equal(report.sources[0].web.pdf.hit, hit);
+      assert.equal(!!report.matches[0].recognition, hit === 2);
+      assert.equal(!!report.passages[0].recognition, hit === 2);
+    }
+    assert.equal(core.selectEvidence(docs, { batch: 'R1', ocr: 'numbers' }).length, 0);
+    assert.equal(core.selectEvidence(docs, { batch: 'R2', ocr: 'exclude' }).length, 0);
+    assert.equal(core.selectEvidence(docs, { page: 2, ocr: 'only' }).length, 0);
+  }
+});
+
+test('distinct OCR readings keep separate values and original page ranges', () => {
+  const first = scanned({ hit: 1, text: 'HF-27 12.70 mm' }, { disagreement: 'numbers' });
+  const other = scanned({ hit: 2, text: 'HF-27 1270 mm', ref: 'P2' },
+    { edge: 2200, text_sha256: '4'.repeat(64), disagreement: 'numbers', low_confidence: 0 });
+  const same = scanned({ page: 4, hit: 3, text: 'HF-27 12.70 mm', ref: 'P3' }, { low_confidence: 0, disagreement: 'text' });
+  const empty = scanned({ page: 5, hit: 4, text: 'HF-27 12.70 mm', ref: 'P4' }, { low_confidence: 0, disagreement: 'empty' });
+  const docs = pack(first, other, same, empty, item).docs;
+  assert.equal(core.selectEvidence(docs, { ocr: 'only' }).length, 4);
+  assert.equal(core.selectEvidence(docs, { ocr: 'exclude' }).length, 1);
+  assert.equal(core.selectEvidence(docs, { ocr: 'numbers' }).length, 2);
+  assert.equal(core.selectEvidence(docs, { ocr: 'different' }).length, 4);
+  assert.equal(core.selectEvidence(docs, { ocr: 'weak' }).length, 1);
+  assert.equal(core.selectEvidence(docs, { ocr: 'only', kind: 'snippet' }).length, 0);
+  assert.throws(() => core.selectEvidence(docs, { ocr: 'any-text' }), /OCR/);
+  for (const [query, hit] of [['"12.70 mm"', 1], ['"1270 mm"', 2]]) {
+    const result = pdfSearch(docs, query, { ocr: 'numbers' });
+    assert.equal(result.total, 1);
+    const reading = result.page(0)[0];
+    assert.equal(reading.web.pdf.hit, hit);
+    assert.equal(reading.pdfRange.page, 3);
+    assert.equal(reading.recognition.numbersDiffer, true);
+  }
+  assert.deepEqual(core.pdfCatalog(docs)[0].recognition, { records: 4, pages: [3, 4, 5], different: [3, 4, 5], numbers: [3] });
+});
+
+test('reject inconsistent OCR records in the import and saved workspace', () => {
+  const first = scanned();
+  const { docs } = pack(first);
+  for (const edit of [
+    { engine: 'local' }, { full_page: 1 }, { languages: 'eng+eng' }, { languages: 'chi_sim+osd' },
+    { languages: 'eng+fra+deu+chi_sim' }, { languages: null }, { languages: '' }, { text_sha256: 'BAD' },
+    { edge: 0 }, { edge: '2200' }, { edge: null }, { words: NaN }, { words: 100001 },
+    { words: 0 }, { words: 1.5 }, { low_confidence: -1 }, { low_confidence: 19 },
+    { low_confidence: false }, { disagreement: 'digits' }, { disagreement: null },
+  ]) {
+    const row = scanned({}, edit);
+    assert.throws(() => pack(item, row), /line 2/);
+    const clone = structuredClone(docs);
+    clone[0].web.pdf.ocr = row.pdf.ocr;
+    assert.throws(() => combine([], { version: 1, docs: clone }));
+  }
+  for (const value of [null, false, [], {}, 'tesseract']) {
+    const row = scanned();
+    row.pdf.ocr = value;
+    assert.throws(() => pack(row), /line 1/);
+  }
+  assert.throws(() => pack(scanned({ method: 'local_text' })), /line 1/);
+});
+
+test('an aggregate PDF with an article summary goes to review without silently dropping the other rows', () => {
+  const raw = scanned();
+  const summary = { url: raw.url, id: raw.result_id, title: raw.title, kind: raw.kind, pdf: raw.pdf,
+    page: raw.page, sources: ['pdf'], snippet: raw.snippet, published: '2025-07-03', date_kind: 'updated' };
+  const batch = pack(item, summary);
+  assert.equal(batch.docs.length, 1);
+  assert.equal(batch.review.length, 1);
+  assert.equal(batch.skipped, 1);
+  const [record] = core.importReview([], core.exportReview(batch.review));
+  assert.equal(record.source.pdfSummary, true);
+  assert.equal(record.source.pdf, undefined);
+  assert.equal(record.source.date, undefined);
+  assert.equal(record.source.url, raw.url);
+  assert.equal(record.line, 2);
+  assert.throws(() => core.normalizeWeb({ ...record.source, kind: 'snippet' }));
+  assert.equal(selectedSearch(batch.docs, 'HF-27').total, 0);
+  for (const patch of [{ sources: ['pdf2'] }, { pdf: null }, { url: 'https://example.org/news' }])
+    assert.throws(() => pack(item, { ...summary, ...patch }), /line 2/);
+});
+
+test('the offline correction example has three OCR records, one duplicate and two distinct readings', async () => {
+  const { readFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const path = (name) => join(__dirname, '..', 'examples', name);
+  const { docs } = parse(readFileSync(path('ocr-passages.jsonl'), 'utf8'), core);
+  const [file] = core.pdfCatalog(docs);
+  assert.equal(docs.length, 5);
+  assert.equal(core.selectEvidence(docs).length, 4);
+  assert.equal(core.selectEvidence(docs, { ocr: 'only' }).length, 3);
+  assert.deepEqual(file.pages, [1, 2, 3]);
+  assert.equal(file.recognition.records, 3);
+  for (const [query, page] of [['"21.75 mm"', 2], ['"19.50 mm"', 3]]) {
+    assert.equal(pdfSearch(docs, query, { ocr: 'exclude' }).total, 0);
+    const result = pdfSearch(docs, query);
+    const report = core.exportMatches(query, result, {});
+    assert.equal(report.total, 1);
+    assert.equal(report.passages[0].pdfRange.page, page);
+    assert.equal(report.passages[0].recognition.records, 1);
+    assert.equal(report.sources[0].web.pdf.ocr.languages, 'eng');
+  }
+  const bytes = readFileSync(path('OCR-Observations.pdf'));
+  const { subtle } = require('node:crypto').webcrypto;
+  const verified = await core.checkPdfCopy(new Blob([bytes], { type: 'text/plain' }), file.sha256, subtle);
+  assert.equal(verified.status, 'match');
+  assert.equal(verified.actual, file.sha256);
+  assert.equal(verified.copy.type, 'application/pdf');
+  assert.deepEqual(Buffer.from(await verified.copy.arrayBuffer()), bytes);
+  bytes[11] ^= 1;
+  const changed = await core.checkPdfCopy(new Blob([bytes]), file.sha256, subtle);
+  assert.equal(changed.status, 'different');
+  assert.notEqual(changed.actual, file.sha256);
+  assert.equal(changed.copy, undefined);
+});
+
+test('copy comparison handles missing features and unreadable inputs without retaining a file', async () => {
+  const { subtle } = require('node:crypto').webcrypto;
+  const digest = 'd'.repeat(64);
+  const sample = new Blob(['%PDF-1.7']);
+  const broken = { size: 20, arrayBuffer() { throw new Error('cannot read'); } };
+  for (const [file, status, api] of [
+    [sample, 'unavailable', null],
+    [sample, 'unavailable', { digest() { throw new Error('not available'); } }],
+    [new Blob(['%DOC-1.7']), 'format', subtle],
+    [new Blob(['%PD']), 'format', subtle],
+    [broken, 'read', subtle],
+    [{ ...broken, size: 12 * 1024 * 1024 + 1 }, 'size', subtle],
+    [{ size: 8, arrayBuffer: async () => new ArrayBuffer(0) }, 'read', subtle],
+  ]) assert.deepEqual(await core.checkPdfCopy(file, digest, api), { status });
+  await assert.rejects(() => core.checkPdfCopy(sample, 'bad', subtle));
+});
+
+test('same-page comparison keeps the observed decimal readings separate, including all positions', () => {
+  const { readFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const lines = readFileSync(join(__dirname, '..', 'examples', 'decimal-passages.jsonl'), 'utf8');
+  const { docs } = parse(lines, core);
+  const [edition] = core.pdfCatalog(docs);
+  const groups = core.comparePdfPage([docs[1], ...docs], edition.id, 1);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map((g) => g.references.length), [1, 2]);
+  assert.deepEqual(groups.map((g) => g.web.pdf.ocr.edge), [1600, 2200]);
+  assert.deepEqual(groups.map((g) => g.spans.map((span) => span.value)), [['1270'], ['12.70']]);
+  for (const g of groups) {
+    assert.equal(g.recognition.numbersDiffer, true);
+    assert.equal(g.text.slice(g.spans[0].start, g.spans[0].end), g.spans[0].value);
+    assert.ok(g.text.includes('2026-10-01'));
+  }
+  assert.deepEqual(core.comparePdfPage(docs, edition.id, 2), []);
+  assert.deepEqual(core.comparePdfPage(docs, edition.id + 'x', 1), []);
+  assert.deepEqual(core.comparePdfPage([docs[0]], edition.id, 1)[0].spans, []);
+  assert.equal(pdfSearch(docs, '"1270"').total, 1);
+  assert.equal(pdfSearch(docs, '"12.70"').total, 1);
+  assert.equal(pdfSearch(docs, '"CN-8926"').total, 2);
+});
+
+test('comparison spans keep signs, multilingual numbers and UTF-16 positions from the actual excerpt', () => {
+  const prefix = '𠮷 HF-27 2025-02-01 ۱۲٬۳۴۵ ';
+  const a = scanned({ page: 3, text: prefix + '−10.52% and ١٢٫٥', hit: 1 });
+  const b = scanned({ page: 3, text: prefix + '+10.52% and ١٢٫٤', hit: 2 }, { edge: 2200 });
+  const unrelated = scanned({ page: 3, text: prefix + '+10.52%', digest: '4'.repeat(64) });
+  const { docs } = pack(a, b, unrelated);
+  const groups = core.comparePdfPage(docs, core.editionId(docs[0].web), 3);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map((g) => g.spans.map((s) => s.value)), [['−10.52%', '١٢٫٥'], ['+10.52%', '١٢٫٤']]);
+  for (const g of groups) {
+    for (const span of g.spans) assert.equal(g.text.slice(span.start, span.end), span.value);
+    assert.equal(g.spans[0].start, prefix.length);
   }
 });

@@ -441,3 +441,32 @@ test('generated multilingual cuts agree with whole-document lookup and preserve 
     }
   }
 });
+
+test('quoted fractions without a leading zero still respect the attached measurement sign', () => {
+  for (const value of ['.72', '٫٧٢', '.15e+2']) {
+    for (const sign of ['+', '-', '−', '±', '∓']) {
+      const reading = sign + value;
+      const entries = index('仪器读数 ' + reading + ' mm');
+      assert.equal(entries.search('"' + value + '"').total, 0);
+      assert.equal(entries.search(value).total, 1);
+      assert.equal(entries.search(reading).total, 1);
+      assert.equal(entries.search('"' + reading + '"').total, 1);
+    }
+  }
+});
+
+test('numeric retrieval keeps an attached unit across cuts without accepting a longer code', () => {
+  for (const value of ['-12.70mm', '+12.70m/s²', '−12.70毫米', '12.70km/h', '12.70μg', '12.70mmHg']) {
+    for (let cut = 1; cut < value.length; cut++) {
+      const pieces = book('read ' + value + ' today', 5 + cut);
+      const hits = pieces.retrieve('12.70');
+      assert.ok(hits.length > 0);
+      assert.ok(hits.every((hit) => hit.text.includes(value)), value);
+      assert.ok(core.excerpts('12.70', hits).some((row) => row.sentence.includes(value)), value);
+    }
+  }
+  for (const suffix of ['m1', 'mm_X', 'm/salt', 'molecule', 'cm777', 'ss', 'GHzX'])
+    assert.equal(index('read 12.70' + suffix).search('12.70').total, 0);
+  assert.equal(index('read 12.70m/s').search('"12.70m"').total, 0);
+  assert.equal(index('read 12.70 m/s').search('"12.70 m"').total, 0);
+});

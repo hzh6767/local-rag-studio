@@ -100,6 +100,50 @@ The direct quotation stays inside its ranked chunk. Adjacent context can reach a
 
 These are correlated placements of two synthetic readings. They test the imported positions and text boundaries. They cannot measure attachment discovery, OCR quality, whether a scanned table was parsed correctly or whether a statement is accurate.
 
+## Compare OCR readings and numeric boundaries in 1.7.0
+
+The [decimal example](../examples/decimal-passages.jsonl) uses two real Tesseract readings of one fictional scan. In the [Wide Web Search benchmark](https://github.com/hzh6767/ai-trend-portfolio/blob/wide-web-search-v1.11.0/skills/wide-web-search/scripts/benchmark_scans.py), this is `example(1, 2)`, rendered alone with the `scan` layout. The first reading lost the decimal point. Both the observed error and the correct value were supplied as search terms **after** viewing the output. This is a worked example for comparison, unsuitable for estimating recall.
+
+The image shown by **Try a sample** is a detail of the original page. To render the same region from the source directory with Poppler, run the following command.
+
+~~~sh
+pdftoppm -png -scale-to 2700 -x 128 -y 444 -W 410 -H 334 -singlefile examples/OCR-Decimal.pdf detail
+~~~
+
+### Placement checks
+
+`scripts/measure-readings.cjs` synthesizes individual records. For each of 21 positive and 26 negative query and text pairs it moves a reading through every UTF-16 cut, at three chunk sizes and four overlaps. Counts below are placements, so the trials are correlated. A partial result means at least one ranked passage or quotation omitted part of the expected reading. An incorrect position means slicing the source or the PDF page at the cited coordinates failed to recover the exact sentence.
+
+| Measure | 1.6.0 | 1.7.0 |
+| --- | ---: | ---: |
+| Positive placements retrieved | 1,920 / 1,920 | 1,920 / 1,920 |
+| Positive placements cited | 1,683 / 1,920 | 1,920 / 1,920 |
+| Positive placements with a partial reading | 477 | 0 |
+| Positive placements with incorrect citation positions | 0 | 0 |
+| Negative placements retrieved | 1,824 / 2,352 | 0 / 2,352 |
+| Negative placements cited | 1,548 / 2,352 | 0 / 2,352 |
+
+`node scripts/measure-readings.cjs --extended` adds a separate sweep of 60,976 queries at 17,548 synthetic placements. It checks signs, suffixes, leading decimal points, three digit forms and 30 unit spellings, then tries similar codes such as `mm_X`. There were zero mismatches against those expectations in 1.7.0. Many placements share texts, queries or cuts with others. The unit list is finite, case folding can collapse distinct units, and this test does not evaluate OCR quality.
+
+The negative set includes stricter rules introduced in this version. For instance, `"12.70"` excludes an adjacent negative sign or percent symbol. A query without quotes still finds those readings. The test covers attached signs and suffixes, decimal and grouping punctuation, scientific notation, full-width characters, Arabic-Indic digits and selected units. It does not estimate false-positive rates in general text. A space can separate a sign from its number. Ambiguous separators, spelling variants, dates and text recognized incorrectly remain reasons to inspect the original.
+
+~~~sh
+node scripts/measure-readings.cjs
+git show v1.6.0:rag-core.js > /tmp/rag-160.cjs
+node scripts/measure-readings.cjs /tmp/rag-160.cjs
+~~~
+
+The second run of the script exits nonzero when an older version fails a new expectation. Use the current importer for both runs. Comparing both versions on the paragraph benchmark below yielded identical per-question indicators for first place, top six, any citation of the target paragraph, reference answer present in a citation, abstention and citations exclusively from other paragraphs. This is a regression check on previously used corpora.
+
+| Collection | Questions | Target in first six | Target cited | Reference text in citation |
+| --- | ---: | ---: | ---: | ---: |
+| CMRC 2018 held | 2,570 | 2,557 | 2,533 | 2,283 |
+| SQuAD 1.1 held | 8,046 | 7,388 | 6,985 | 6,546 |
+| MLQA Chinese test | 5,137 | 3,766 | 3,421 | 3,090 |
+| MLQA English test | 11,590 | 9,022 | 8,329 | 7,536 |
+
+To reproduce the paired comparison, use the four commands with `--compare` below, substituting `/tmp/rag-160.cjs` for the earlier baseline. Position accuracy, exact string matching, retrieval rank and factual accuracy answer different questions.
+
 ## Reproduce the paragraph benchmark
 
 Use Node.js 18 or newer. The measurements above used Node.js 24.22.3. Download [cmrc2018_dev.json](https://raw.githubusercontent.com/ymcui/cmrc2018/master/squad-style-data/cmrc2018_dev.json) and [dev-v1.1.json](https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json) locally. The tool accepts absolute paths and makes no requests.

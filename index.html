@@ -369,10 +369,109 @@
       #pdf-controls label { display: block; margin-bottom: 6px; }
       #pdf-selected { overflow-wrap: anywhere; margin: 6px 0; }
       #pdf-controls select { width: 100%; min-width: 0; max-width: 100%; font: inherit; text-overflow: ellipsis; }
+      #ocr-field:not([hidden]) { display: block; min-width: 0; }
+      #ocr-field label { display: block; margin-bottom: 6px; }
+      #ocr-field select { width: 100%; max-width: 100%; min-width: 0; text-overflow: ellipsis; font: inherit; }
+      .ocr-note {
+        display: block;
+        margin: 7px 0;
+        line-height: 1.45;
+        font-size: .84rem;
+        overflow-wrap: anywhere;
+        color: var(--warn);
+      }
+      .ocr-note.digits { border-inline-start: 3px solid currentColor; padding-inline-start: 9px; }
       .pdf-origin { color: var(--ink); margin: 6px 0; font-size: .82rem; overflow-wrap: anywhere; }
       .pdf-origin summary { cursor: pointer; color: var(--accent); }
       .pdf-origin p { margin: 5px 0; }
       .pdf-origin code { white-space: normal; word-break: break-all; }
+      .local-copy { margin-top: 6px; overflow-wrap: anywhere; }
+      .local-copy [role=status] { display: block; margin-top: 5px; }
+      .local-copy .error { color: var(--warn); }
+      .local-copy .digest-label { display: block; margin-top: 6px; }
+      .local-copy code { color: var(--ink); overflow-wrap: anywhere; user-select: all; }
+      .local-copy button { font-size: .8rem; max-width: 100%; white-space: normal; }
+      .local-copy a[hidden] { display: none; }
+      #page-comparison {
+        color: var(--ink);
+        background: var(--panel);
+        width: min(970px, calc(100% - 20px));
+        max-width: 100%;
+        max-height: 90vh;
+        max-height: 90dvh;
+        border-radius: 16px;
+        border: 1px solid var(--line);
+        box-shadow: var(--shadow);
+        padding: 0;
+        overflow: auto;
+        overscroll-behavior: contain;
+        overflow-wrap: anywhere;
+      }
+      #page-comparison::backdrop { background: rgb(3 9 21 / 78%); }
+      body:has(#page-comparison[open]) { overflow: hidden; }
+      #try-scan { margin-top: 10px; width: 100%; color: var(--accent); text-align: left; }
+      #compare-example:not([hidden]) {
+        display: grid;
+        grid-template-columns: minmax(130px, 218px) minmax(0, 1fr);
+        align-items: center;
+        gap: 18px;
+        margin-top: 18px;
+      }
+      #compare-example img { width: 100%; height: auto; max-width: 218px; border-radius: 8px; }
+      #compare-example h3 { margin: 0; font-size: 1.15rem; }
+      #compare-example p { margin: 5px 0; color: var(--ink); }
+      #compare-example a { display: inline-block; margin-right: 16px; }
+      @media (max-width: 550px) {
+        #compare-example:not([hidden]) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+      }
+      .compare-pager[hidden] { display: none; }
+      .compare-heading {
+        display: flex;
+        position: sticky;
+        z-index: 1;
+        top: 0;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 13px clamp(13px, 3vw, 24px);
+      }
+      .compare-heading h2 { margin: 0; font-size: clamp(1rem, 3vw, 1.28rem); }
+      #compare-close { flex-shrink: 0; }
+      .compare-sheet { padding: 0 clamp(13px, 3vw, 24px) 22px; }
+      #compare-version { color: var(--muted); font-family: ui-monospace, monospace; }
+      .compare-pager { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; width: min(100%, 330px); gap: 8px; }
+      #compare-page { min-width: 0; color: var(--ink); padding: 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
+      #compare-count { color: var(--accent); font-size: .9rem; font-weight: 600; }
+      #compare-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+      #compare-rows article {
+        min-width: 0;
+        padding: 16px;
+        border-radius: 10px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        scroll-margin-top: 95px;
+      }
+      #compare-rows article:only-child { grid-column: 1 / -1; }
+      #compare-rows h3 { font-size: .96rem; color: var(--accent2); margin: 0; }
+      #compare-rows p { margin: 9px 0 0; }
+      #compare-rows .reading-text {
+        font-size: 1.02rem;
+        line-height: 1.92;
+        white-space: pre-wrap;
+        tab-size: 4;
+        font-variant-numeric: tabular-nums;
+      }
+      #compare-rows mark { color: #271a04; background: var(--warn); border-radius: 4px; padding: 1px 3px; }
+      #compare-more, #compare-copy .local-copy { margin-top: 15px; }
+      #compare-copy .local-copy { border-top: 1px solid var(--line); padding-top: 15px; }
+      .compare-open { display: block; font-size: .82rem; margin-block: 8px; max-width: 100%; }
+      @media (max-width: 670px) {
+        #compare-rows { grid-template-columns: minmax(0, 1fr); }
+        .compare-sheet { padding-bottom: 13px; }
+        #compare-rows article { padding: 12px; }
+      }
       .round-card h3 {
         font-size: 1rem;
         margin: 0;
@@ -988,6 +1087,7 @@
               <button class="secondary" id="import-web" type="button" aria-describedby="web-hint" data-zh="导入网页证据">Import web evidence</button>
               <input id="web-file" type="file" accept=".jsonl,application/x-ndjson" hidden />
             </div>
+            <button type="button" class="secondary" id="try-scan" hidden data-zh="查看示例 · OCR 漏掉的小数点">Try a sample · The missing decimal point</button>
             <p class="small" id="web-hint" data-zh="选择 Wide Web Search 的 hits.jsonl 可保留每条摘录和检索轮次。results.jsonl 只提供汇总摘要。">
               Import hits.jsonl from Wide Web Search for individual excerpts and search rounds. A results.jsonl file provides summaries only.
             </p>
@@ -1033,6 +1133,17 @@
                   <option value="window" data-zh="分时段搜索">Date windows</option>
                   <option value="pdf" data-zh="PDF 摘录">PDF excerpts</option>
                   <option value="other" data-zh="其他网页记录">Other web records</option>
+                </select>
+              </div>
+              <div class="field" id="ocr-field" hidden>
+                <label for="ocr-scope" data-zh="图片文字识别 (OCR)">Image text (OCR)</label>
+                <select id="ocr-scope" autocomplete="off">
+                  <option value="" data-zh="全部记录">All records</option>
+                  <option value="exclude" data-zh="排除带 OCR 标记的记录">Exclude tagged OCR</option>
+                  <option value="only" data-zh="仅看 OCR 摘录">OCR excerpts only</option>
+                  <option value="numbers" data-zh="两次识别的数字有差异">Numbers differ</option>
+                  <option value="different" data-zh="两次识别结果有差异">Any disagreement</option>
+                  <option value="weak" data-zh="页内有低置信度词">Low confidence on page</option>
                 </select>
               </div>
               <div id="pdf-controls" hidden>
@@ -1246,6 +1357,8 @@
           <section id="pdf-overview" hidden>
             <h2 data-zh="PDF 文件与版本">PDF files and editions</h2>
             <p class="small" data-zh="这里只列出已导入摘录的页面。同一链接的不同输入版本分开统计。请回到搜索报告核对缺页及未读的附件。">Only pages with imported excerpts appear here. Input editions at the same URL are listed separately. Check the search report for missing pages and unopened attachments.</p>
+            <p class="small" data-zh="核对本地 PDF 时，浏览器只保留最近匹配的一份临时副本。重新选择文件或刷新页面会清除它。PDF 不会上传或写入工作区。">Compare a local PDF to keep one matching copy in this tab. Choosing a file again or reloading clears the previous copy. The PDF stays out of uploads and workspace storage.</p>
+            <input id="pdf-copy-file" type="file" accept=".pdf,application/pdf" hidden />
             <div id="pdf-editions"></div>
           </section>
           <h2 data-zh="各轮检索">Search rounds</h2>
@@ -1265,7 +1378,37 @@
         Local search stays in this browser · Opening a source link visits its publisher
       </p>
     </main>
+    <dialog id="page-comparison" aria-labelledby="compare-heading" aria-describedby="compare-help">
+      <header class="compare-heading">
+        <h2 id="compare-heading" data-zh="同页摘录对照">Compare page excerpts</h2>
+        <button type="button" class="secondary" id="compare-close" autofocus data-zh="关闭">Close</button>
+      </header>
+      <section class="compare-sheet">
+        <div id="compare-example" hidden>
+          <img alt="" width="410" height="334" />
+          <div>
+            <h3 data-zh="哪一个数字和原图相符？">Which number matches the scan?</h3>
+            <p id="example-help" data-zh="这张虚构记录的局部原图写着 12.70 毫米。两次 OCR 中有一次漏读了小数点。金色标出读数差异。">This detail from a fictional scan reads 12.70 mm. One OCR pass dropped the decimal point. The differing values appear in gold.</p>
+            <p class="small" data-zh="此示例不会写入你的工作区。下载两条记录后可手动导入。">The sample leaves your workspace unchanged. Download the two records to import them later.</p>
+            <a class="source-link" download="OCR-Decimal.pdf" data-zh="下载完整原件">Download original PDF</a>
+            <a class="source-link" download="decimal-passages.jsonl" data-zh="下载识别记录">Download readings</a>
+          </div>
+        </div>
+        <p class="small" id="compare-version"></p>
+        <div class="compare-pager">
+          <button type="button" id="compare-prev" class="secondary" aria-label="Previous imported page" data-zh-aria-label="上一条有摘录的页面">←</button>
+          <select id="compare-page" aria-label="Physical page" data-zh-aria-label="物理页码" autocomplete="off"></select>
+          <button type="button" id="compare-next" class="secondary" aria-label="Next imported page" data-zh-aria-label="下一条有摘录的页面">→</button>
+        </div>
+        <p id="compare-help" class="small" data-zh="列出该版本这一页保存的全部摘录，不受检索筛选限制。金色标记表示有些摘录不含这个数字。截取范围可能不同，引用前请核对原图。">All saved excerpts from this page and edition, across search filters. Gold highlights indicate numbers absent from at least one excerpt. The ranges may differ. Check the original image before citing.</p>
+        <p id="compare-count" role="status"></p>
+        <div id="compare-rows"></div>
+        <button type="button" class="secondary" id="compare-more" data-zh="显示更多摘录">More excerpts</button>
+        <div id="compare-copy"></div>
+      </section>
+    </dialog>
     <div class="toast" id="toast" role="status"></div>
+    <!-- packaged OCR example -->
     <script src="rag-core.js"></script>
     <script src="web-sources.js"></script>
     <script src="workspace-store.js"></script>

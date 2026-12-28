@@ -1,6 +1,6 @@
 # Local RAG Studio 中文使用说明
 
-[下载 1.6.0 独立 ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.6.0/dist/Local-RAG-Studio-1.6.0.zip) · [校验值](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.6.0/dist/SHA256SUMS.txt) · [本版说明](releases/v1.6.0.md) · [多源搜索工具](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.10.0) · [检索测试](retrieval.md)
+[下载 1.7.0 独立 ZIP](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.7.0/dist/Local-RAG-Studio-1.7.0.zip) · [校验值](https://raw.githubusercontent.com/hzh6767/local-rag-studio/refs/heads/releases/v1.7.0/dist/SHA256SUMS.txt) · [本版说明](releases/v1.7.0.md) · [多源搜索工具](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.11.0) · [检索测试](retrieval.md)
 
 程序在浏览器中搜索文档，按相关性排列片段，从中摘出原句并注明出处。导入、索引、检索和核对记录都能离线完成。打开来源链接时会访问相应网站。
 
@@ -17,6 +17,25 @@
 2. 打开 **来源概览**。第二轮 R2 有一个新网址、一条旧网址的新内容和一条重复记录。点击 **旧网址的新内容**，检索范围会自动切换。
 3. 搜索 `"7.2 m/s"`，点击引用查看记录 `R2 #1`。选择 **在文档库对照此网址的全部 3 条记录**，可以同时看到第一轮的 `6.5 m/s` 和第二轮的 `7.2 m/s`。真实搜索里的摘要可能随检索词变化，认定网页已更正前请打开来源核实。
 4. 回到 **提问与检索**，把报告与轮次、变化类型都切回全部，搜索 `"HF-29"`，展开 **2 条记录包含此片段**，核对重复内容各自的出处。
+
+## 核对 OCR 漏掉的小数点
+
+在发布版 `Local-RAG-Studio.html` 中点 **查看示例 · OCR 漏掉的小数点**。原件写着 12.70 毫米，第一次识别漏掉了小数点。这两次识别来自同一份虚构的观测记录。演示不会改动工作区。若使用源代码，运行 `node scripts/package.cjs`，再打开 `dist` 中的独立 HTML。
+
+1. 在示例中点 **下载识别记录**。关闭示例，点 **导入网页证据**，选择 [decimal-passages.jsonl](../examples/decimal-passages.jsonl)。这份示例用已知误读和原值作为检索词，专门演示两次读数的差异。
+2. 从 **图片文字识别 (OCR)** 选择 **两次识别的数字有差异**，搜索 `"1270"`。在相关证据中点 **对照同页摘录**，可看到另一份识别记录中的 `12.70`。这里显示同一版本、同一页的全部已导入摘录，不受当前检索词与筛选限制。金色数字至少在一份摘录中缺席，截取范围不同也可能造成这种现象。
+3. 点 **核对本地 PDF**，选择 [OCR-Decimal.pdf](../examples/OCR-Decimal.pdf)。文件校验值与记录相同后，可以点 **打开本地副本**。部分阅读器会忽略页码，需要手动翻到原页。点 **移除临时副本** 清除链接。
+4. 要核对跨页更正，可另导入 [ocr-passages.jsonl](../examples/ocr-passages.jsonl)，对照 [OCR-Observations.pdf](../examples/OCR-Observations.pdf) 的第 2 页和第 3 页。初值为 21.75 mm，更正值为 19.50 mm。这些示例的 `example.org` 链接只用作标识，请使用附带的 PDF。
+
+### 怎样理解识别提示
+
+- **仅看 OCR 摘录** 和 **排除带 OCR 标记的记录** 在去重前生效。旧版知识库导入的内容可能没有 OCR 标记。如有疑问，请在新工作区重新导入原始 `hits.jsonl`。含有 PDF 摘录信息的 `results.jsonl` 汇总会进入 **线索复核**，只有逐条文件能保留每次识别的位置。
+- **两次识别结果有差异** 包括文字、数字或某一次没有识别出文字。**页内有低置信度词** 表示全页至少一个词的分值低于 60。两次识别结果一致仍可能一起读错数字。
+- 同一输入版本、相同位置与来源类型的相同文字可以合并排序，优先展示不带 OCR 标记的记录。来自同一份 PDF 的多次识别不能互相佐证。导出结果中，`passages` 和 `matches` 的 `recognition` 汇总识别情况，`sources[].web.pdf.ocr` 保留每条记录的识别尺寸、语言和整页文字校验值。
+- 版本核对在本机用 Web Crypto 计算 SHA-256。文件应以 `%PDF-` 开头，最大 12 MiB。只在当前标签页临时保留最近匹配的一份文件，更换或刷新时清除。文件内容不会上传、写入浏览器存储或放进导出结果。校验值相同仅说明输入版本相符，请用更新过的阅读器打开可信文件。
+- 需要识别自己的扫描件时，先在 [Wide Web Search](https://github.com/hzh6767/ai-trend-portfolio/blob/wide-web-search-v1.11.0/skills/wide-web-search/references/ocr.md) 中运行 OCR，再导入保留的摘录。
+
+如果浏览器无法读取 PDF 或不支持 Web Crypto，提示下方会列出记录中的完整 SHA-256。可在文件所在目录手动核对。核对示例文件时，在 PowerShell 中运行 `Get-FileHash -Algorithm SHA256 ./OCR-Decimal.pdf`，macOS 用 `shasum -a 256 OCR-Decimal.pdf`，Linux 用 `sha256sum OCR-Decimal.pdf`。对比全部 64 位十六进制字符，可忽略大小写。文件不匹配时，页面不会提供本地链接。
 
 ## 对照同一份 PDF 的两次读数
 
@@ -61,7 +80,7 @@
 
 ## 导入自己的网页记录
 
-下载 [Wide Web Search 1.10](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.10.0) 的单文件程序，用 Python 3.10 或更新版本运行。下列两轮检索会把查询发给公开搜索服务。合并和校验在本机完成。可按安装方式将 `python` 换成 `python3` 或 `py -3`。
+下载 [Wide Web Search 1.11](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.11.0) 的单文件程序，用 Python 3.10 或更新版本运行。下列两轮检索会把查询发给公开搜索服务。合并和校验在本机完成。可按安装方式将 `python` 换成 `python3` 或 `py -3`。
 
 ~~~sh
 python wide-web-search.pyz search "嫦娥六号" --alias "Chang'e 6" --out research/first
@@ -87,8 +106,9 @@ python wide-web-search.pyz verify research/both --json
 ## 减少遗漏与误引
 
 - 用双引号指定短语，例如 `“月球背面”`。即使重叠长度为零，也能匹配同一份文档中跨片段的短语。单独输入 `2024-06-25` 或 `1935.3` 会匹配完整日期或数值，`1935.32` 不会因中间切开而被当成 `1935.3`。
+- 输入 `12.70` 可找到 `−12.70%`、`12.70mm`、`12.70毫米` 等读数。如果常见单位紧接读数却被切到了下一段，引用会跨段保留该单位。用 `"12.70"` 可排除紧邻正负号或百分号的写法。若需指定单位，请按原文保留空格，例如 `"12.70mm"` 或 `"12.70 mm"`。请保留原文的小数分隔符与负号，工具不做单位换算，也不推断数字的地区格式。
 - 不加引号也能找到被切开的单词。例如 `APIary` 在第三个字母后被切开，搜索 `API` 不会命中这个残缺词。相邻的非汉字词项会影响余弦相似度，词序要完全一致时请使用引号。
-- 引用中的 `#2–3` 表示第 2 至第 3 段。点击 **在文档库查看** 可连读这两段，重叠文字只显示一次。点击 **下一段** 可接着读第 4 段。[试用跨段示例](releases/v1.6.0.md)。
+- 引用中的 `#2–3` 表示第 2 至第 3 段。点击 **在文档库查看** 可连读这两段，重叠文字只显示一次。点击 **下一段** 可接着读第 4 段。[试用跨段示例](releases/v1.7.0.md)。
 - 同时输入多个带引号的短语时，可以匹配同一片段内的全部短语。若需要跨段，短语间的总跨度应不超过设定的片段长度，至少允许容纳短语本身和分隔空格。计量前会统一兼容字符和连续空白。程序不会跨文档或跳过缺失片段拼接证据。
 - **每页片段数** 决定第一页用于选句的范围。自动摘录最多四句，匹配太弱时可以直接查看下方的 **相关证据**。按 **下一页** 可以继续查看匹配片段。
 - 单个引号内的短语可以跨行或跨句。多个带引号的短语分散在不同句子中时，结果会列出证据，但不会把几句话合成一句摘录。检索可能漏掉同义改写，得分只表示文字相关性。

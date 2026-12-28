@@ -16,7 +16,7 @@ if (!chrome) {
 
 // No remote requests, dependency installation or pre-existing browser profile.
 // Run the standalone build inside a frame so even 320px is the actual viewport.
-function exercise(width) {
+async function exercise(width) {
   let count = 0;
   function check(ok, why) {
     if (!ok) throw new Error(why);
@@ -512,12 +512,63 @@ function exercise(width) {
   ask('igneous');
   check($('#answer').textContent.includes('Archive note'), 'Search restored records');
   fit();
+  const beforeDemo = $('#chunk-count').textContent;
+  click('#try-scan');
+  check($('#page-comparison').open && !$('#compare-example').hidden, 'Read-only decimal demo');
+  check($('#compare-page').closest('.compare-pager').hidden, 'Sample stays outside the library');
+  check($('#compare-rows article mark').textContent === '1270', 'First reading dropped the decimal');
+  check($('#compare-rows article:last-child mark').textContent === '12.70', 'Supplemental OCR retained it');
+  check(document.querySelectorAll('#compare-rows mark').length === 2, 'Common numbers stay unmarked');
+  check($('#compare-example img').src.startsWith('data:image/png;base64,'), 'Self-contained preview');
+  check($('#compare-example a').href.startsWith('data:application/pdf;base64,'), 'Sample download');
+  fit();
+  click('#compare-close');
+  check($('#chunk-count').textContent === beforeDemo && $('#query').value === 'igneous', 'Keep query and library');
+  const { lines } = JSON.parse($('#ocr-example-data').textContent);
+  const sampleRows = lines.trim().split('\n').map((line) => JSON.parse(line));
+  paste(sampleRows);
+  check(!$('#ocr-field').hidden && $('#web-status').textContent.includes('2 OCR'), 'Import the two scan records');
+  select('#ocr-scope', 'numbers');
+  check($('#chunk-count').textContent === '2', 'Retain both readings');
+  ask('"1270"');
+  check($('#answer').textContent.includes('1270') && !$('#answer').textContent.includes('12.70'), 'A distinct query');
+  check($('#answer .ocr-note').classList.contains('digits'), 'Visible OCR warning beside the answer');
+  check($('#hits .source-kind').textContent.includes('OCR'), 'Machine reading provenance');
+  click('#hits .compare-open');
+  check($('#page-comparison').open && $('#compare-example').hidden, 'Compare workspace records');
+  check(!$('#compare-page').closest('.compare-pager').hidden, 'Imported page selector');
+  check($('#compare-rows').textContent.includes('12.70'), 'Alternative remains accessible');
+  check($('#compare-copy button').textContent.includes('Compare local PDF'), 'Local copy verification');
+  const picker = $('#pdf-copy-file');
+  picker.addEventListener('click', (e) => e.preventDefault(), { once: true });
+  click('#compare-copy button');
+  const transfer = new DataTransfer();
+  transfer.items.add(new File(['x'], 'short.pdf', { type: 'application/pdf' }));
+  picker.files = transfer.files;
+  picker.dispatchEvent(new Event('change'));
+  check($('#compare-copy [role=status]').textContent.includes('Checking'), 'Local comparison in progress');
+  await Promise.resolve();
+  check($('#compare-copy code')?.textContent === sampleRows[0].pdf.sha256, 'Show the entire saved digest on failure');
+  check(!$('#compare-copy a').getAttribute('href'), 'No active link for an invalid file');
+  fit();
+  click('#compare-close');
+  select('#ocr-scope', 'exclude');
+  check(!$('#answer').textContent.includes('1270'), 'Remove all tagged readings');
+  select('#ocr-scope', 'only');
+  ask('"12.70"');
+  click('#hits .pdf-origin summary');
+  check($('#hits .pdf-origin').textContent.includes('2200 px'), 'Source image size');
+  check($('#hits .pdf-origin').textContent.includes('chi_sim+eng'), 'Model data');
+  click('#language');
+  check($('#answer .digits').textContent.includes('数字序列'), 'Translate the OCR warning');
+  check($('#ocr-scope').value === 'only', 'Keep the OCR filter');
+  fit();
   return count;
 }
 
-function report(width) {
+async function report(width) {
   try {
-    const passed = exercise(width);
+    const passed = await exercise(width);
     window.parent.document.body.textContent = 'Checks passed ' + passed;
   } catch (e) {
     window.parent.document.body.textContent = 'Check failed ' + encodeURIComponent(e.message);
