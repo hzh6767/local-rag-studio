@@ -343,6 +343,9 @@
       #source-rounds {
         grid-template-columns: repeat(auto-fit, minmax(min(272px, 100%), 1fr));
       }
+      #view-overview .panel h2:not(:first-child) {
+        margin-top: 24px;
+      }
       .round-card {
         padding: 14px;
         min-width: 0;
@@ -383,7 +386,30 @@
         opacity: 1;
         transform: none;
       }
+      .jump {
+        display: none;
+      }
       @media (max-width: 980px) {
+        #view-ask.has-sources .jump {
+          display: block;
+          width: 100%;
+          margin-block: 12px;
+        }
+        #view-ask.has-sources .jump:first-child {
+          margin-top: 0;
+        }
+        #docs {
+          max-height: min(230px, 40svh);
+        }
+        .tabs {
+          flex-wrap: wrap;
+        }
+        .field input:not([type="range"]),
+        .field textarea,
+        .field select,
+        #query {
+          font-size: 16px;
+        }
         .layout,
         .workspace {
           grid-template-columns: 1fr;
@@ -675,9 +701,6 @@
         .layout {
           grid-template-columns: minmax(0, 1fr);
         }
-        .tabs {
-          flex-wrap: wrap;
-        }
         #language {
           flex-grow: 1;
           margin: 0;
@@ -703,12 +726,11 @@
     <main class="app">
       <header class="top">
         <div>
-          <p class="kicker" data-zh="本地资料检索与核对">LOCAL INTELLIGENCE WORKBENCH / 01</p>
+          <p class="kicker" data-zh="本地资料检索与核对">OFFLINE DOCUMENT SEARCH</p>
           <h1>Local RAG Studio</h1>
         </div>
         <p class="lede" data-zh="在浏览器里整理文档、核对检索记录、查看带出处的原文摘录。文件始终保留在本地。">
-          Ingest documents, retrieve evidence, assemble cited answers, and measure your search quality
-          without sending your files anywhere.
+          Search your documents, compare sources and check quotes in context. Your files stay in this browser.
         </p>
       </header>
       <nav class="tabs" aria-label="Studio views" data-zh-aria-label="工作区页面">
@@ -724,6 +746,7 @@
         <button class="secondary" type="button" id="save-this-tab" data-zh="改用当前标签页的版本">Save this tab instead</button>
       </div>
       <section class="view active" id="view-ask">
+        <button class="jump primary" type="button" data-jump="query" data-zh="直接搜索已有资料">Search indexed sources</button>
         <div class="layout">
           <aside class="panel">
             <h2 data-zh="导入资料">Ingest sources</h2>
@@ -786,6 +809,7 @@
                 <button type="button" class="secondary" id="add-web-text" data-zh="导入粘贴的记录">Import pasted records</button>
               </div>
             </details>
+            <button class="jump secondary" type="button" data-jump="query" data-zh="前往搜索框">Go to search</button>
             <div class="docs" id="docs"></div>
           </aside>
           <section class="workspace">
@@ -825,7 +849,7 @@
               </div>
               <div class="question">
                 <input
-                  id="query"
+                  id="query" type="search" enterkeyhint="search"
                   aria-label="Question" data-zh-aria-label="提问"
                   aria-describedby="search-hint"
                   placeholder="What does the workspace say about privacy?" data-zh-placeholder="例如，资料中如何说明隐私保护？"
@@ -864,6 +888,10 @@
                 <p class="empty" data-zh="还没有执行检索。">No retrieval run yet.</p>
               </div>
             </article>
+            <div class="jump">
+              <button class="jump secondary" type="button" data-jump="query" data-zh="换个问题">Ask another question</button>
+              <button class="jump secondary" type="button" data-jump="file-input" data-zh="返回导入资料">Back to imports</button>
+            </div>
           </section>
         </div>
       </section>

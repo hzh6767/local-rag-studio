@@ -281,6 +281,7 @@
   }
 
   function rebuild(save = true) {
+    $('#view-ask').classList.toggle('has-sources', state.docs.length > 0);
     index.clear();
     const { chunkSize, overlap } = state.settings;
     for (const doc of state.docs) {
@@ -946,6 +947,13 @@
       );
     }),
   );
+  for (const button of $$('[data-jump]')) {
+    button.addEventListener('click', () => {
+      const target = document.getElementById(button.dataset.jump);
+      target.focus();
+      target.scrollIntoView({ block: 'center' });
+    });
+  }
   $('#overview-save').addEventListener('click', exportWorkspace);
   $('.search-settings').open = window.matchMedia('(min-width: 981px)').matches;
   $('#language').addEventListener('click', () => {

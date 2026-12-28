@@ -68,12 +68,21 @@ function exercise(width) {
     set('#web-text', items.map((row) => JSON.stringify(row)).join('\n'));
     click('#add-web-text');
   }
+  const jump = $('[data-jump="query"]');
+  check(!jump.getClientRects().length, 'No shortcut before sources are added');
   check($('#origin-controls').hidden, 'Initial controls are hidden');
   check($('#export-matches').disabled, 'Nothing to export before searching');
   paste(rows);
   check($('#web-status').textContent.includes('3 rows · 3 added'), 'Imported 3 records');
   check($('#chunk-count').textContent === '2', 'Repeat is indexed once');
   check(!$('#origin-controls').hidden, 'Origin controls are shown');
+  check(Boolean(jump.getClientRects().length) === (width <= 980), 'One-column search shortcut');
+  if (width <= 980) {
+    jump.click();
+    check(document.activeElement === $('#query'), 'Skip imports on a narrow screen');
+    click('[data-jump="file-input"]');
+    check(document.activeElement === $('#file-input'), 'Return to imports');
+  }
   fit();
   ask('6.5');
   check($('.origin-list summary').textContent.startsWith('2 '), 'Two origins for one passage');
