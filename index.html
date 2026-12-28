@@ -85,6 +85,19 @@
         overflow: auto;
         margin-bottom: 16px;
       }
+      #language {
+        margin-inline-start: auto;
+        min-width: 76px;
+        font-size: 0.88rem;
+        font-weight: 600;
+      }
+      html:lang(zh) .top h1 {
+        letter-spacing: -0.04em;
+      }
+      html:lang(zh) .kicker {
+        font-size: 13px;
+        letter-spacing: 0.1em;
+      }
       .tab {
         border: 1px solid var(--line);
         padding: 9px 14px;
@@ -321,13 +334,32 @@
         color: var(--accent);
         font-size: 1.5rem;
       }
-      .provider {
+      #source-totals, #source-rounds {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
         gap: 12px;
+        margin-top: 14px;
       }
-      .provider .wide {
-        grid-column: 1/-1;
+      #source-rounds {
+        grid-template-columns: repeat(auto-fit, minmax(min(272px, 100%), 1fr));
+      }
+      .round-card {
+        padding: 14px;
+        min-width: 0;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        overflow-wrap: anywhere;
+      }
+      .round-card h3 {
+        font-size: 1rem;
+        margin: 0;
+      }
+      .round-card button {
+        display: block;
+        margin-block: 6px;
+        width: 100%;
+        text-align: left;
       }
       .footer {
         margin-top: 18px;
@@ -364,9 +396,6 @@
         .top {
           align-items: flex-start;
           flex-direction: column;
-        }
-        .provider {
-          grid-template-columns: 1fr;
         }
         .eval-grid {
           grid-template-columns: 1fr 1fr;
@@ -643,12 +672,15 @@
         }
       }
       @media (max-width: 620px) {
-        .layout,
-        .provider {
+        .layout {
           grid-template-columns: minmax(0, 1fr);
         }
         .tabs {
           flex-wrap: wrap;
+        }
+        #language {
+          flex-grow: 1;
+          margin: 0;
         }
         .tab {
           font-size: 0.8rem;
@@ -671,121 +703,122 @@
     <main class="app">
       <header class="top">
         <div>
-          <p class="kicker">LOCAL INTELLIGENCE WORKBENCH / 01</p>
+          <p class="kicker" data-zh="本地资料检索与核对">LOCAL INTELLIGENCE WORKBENCH / 01</p>
           <h1>Local RAG Studio</h1>
         </div>
-        <p class="lede">
+        <p class="lede" data-zh="在浏览器里整理文档、核对检索记录、查看带出处的原文摘录。文件始终保留在本地。">
           Ingest documents, retrieve evidence, assemble cited answers, and measure your search quality
           without sending your files anywhere.
         </p>
       </header>
-      <nav class="tabs" aria-label="Studio views">
-        <button class="tab active" aria-pressed="true" data-view="ask">Ask & Retrieve</button
-        ><button class="tab" aria-pressed="false" data-view="library">Document Library</button
-        ><button class="tab" aria-pressed="false" data-view="eval">Evaluation</button
-        ><button class="tab" aria-pressed="false" data-view="settings">Provider Settings</button>
+      <nav class="tabs" aria-label="Studio views" data-zh-aria-label="工作区页面">
+        <button class="tab active" aria-pressed="true" data-view="ask" data-zh="提问与检索">Ask & Retrieve</button
+        ><button class="tab" aria-pressed="false" data-view="library" data-zh="文档库">Document Library</button
+        ><button class="tab" aria-pressed="false" data-view="eval" data-zh="检索评测">Evaluation</button
+        ><button class="tab" aria-pressed="false" data-view="overview" data-zh="来源概览">Source overview</button>
+        <button class="secondary" type="button" id="language" lang="zh-CN">中文</button>
       </nav>
       <p class="status" id="ingest-status" role="status"></p>
       <div id="choose-copy" hidden>
-        <button class="secondary" type="button" id="use-saved">Use saved copy</button>
-        <button class="secondary" type="button" id="save-this-tab">Save this tab instead</button>
+        <button class="secondary" type="button" id="use-saved" data-zh="使用已保存的版本">Use saved copy</button>
+        <button class="secondary" type="button" id="save-this-tab" data-zh="改用当前标签页的版本">Save this tab instead</button>
       </div>
       <section class="view active" id="view-ask">
         <div class="layout">
           <aside class="panel">
-            <h2>Ingest sources</h2>
+            <h2 data-zh="导入资料">Ingest sources</h2>
             <div class="drop" id="drop">
-              <strong>Drop files here</strong><span>TXT, Markdown, CSV, JSON, or source files</span
+              <strong data-zh="拖放文件到这里">Drop files here</strong><span data-zh="支持 TXT、Markdown、CSV、JSON 及代码文件">TXT, Markdown, CSV, JSON, or source files</span
               ><input
                 id="file-input"
-                aria-label="Add source files"
+                aria-label="Add source files" data-zh-aria-label="选择资料文件"
                 type="file"
                 multiple
                 accept=".txt,.md,.csv,.json,.js,.ts,.py,.html,.css"
               />
             </div>
             <div class="field">
-              <label for="note-title">Note title (optional)</label
-              ><input id="note-title" maxlength="120" placeholder="Release notes" />
-              <label for="paste">Paste a note</label
+              <label for="note-title" data-zh="笔记标题（选填）">Note title (optional)</label
+              ><input id="note-title" maxlength="120" placeholder="Release notes" data-zh-placeholder="例如，项目更新说明" />
+              <label for="paste" data-zh="粘贴笔记">Paste a note</label
               ><textarea
                 id="paste"
-                placeholder="Add a short policy, meeting note, or product fact..."
+                placeholder="Add a short policy, meeting note, or product fact..." data-zh-placeholder="粘贴政策条款、会议笔记或产品资料…"
               ></textarea
-              ><button class="secondary" id="add-note" type="button">Add pasted note</button>
+              ><button class="secondary" id="add-note" type="button" data-zh="添加笔记">Add pasted note</button>
             </div>
             <details class="search-settings">
-              <summary>Retrieval settings</summary>
+              <summary data-zh="检索设置">Retrieval settings</summary>
               <div class="field">
-                <label for="chunk-size">Chunk size <span id="chunk-label">480</span> chars</label
+                <label for="chunk-size"><span data-zh="片段长度">Chunk size</span> <span id="chunk-label">480</span> <span data-zh="个字符">chars</span></label
                 ><input id="chunk-size" type="range" min="180" max="900" value="480" />
               </div>
               <div class="field">
-                <label for="overlap">Overlap <span id="overlap-label">80</span> chars</label
+                <label for="overlap"><span data-zh="重叠长度">Overlap</span> <span id="overlap-label">80</span> <span data-zh="个字符">chars</span></label
                 ><input id="overlap" type="range" min="0" max="180" value="80" />
               </div>
               <div class="field">
-                <label for="top-k">Chunks per page <span id="top-k-label">6</span></label
+                <label for="top-k"><span data-zh="每页片段数">Chunks per page</span> <span id="top-k-label">6</span></label
                 ><input id="top-k" type="range" min="1" max="10" value="6" />
               </div>
               <div class="field">
-                <label for="lexical-weight">Term coverage weight <span id="lexical-label">62%</span></label
+                <label for="lexical-weight"><span data-zh="词项覆盖率权重">Term coverage weight</span> <span id="lexical-label">62%</span></label
                 ><input id="lexical-weight" type="range" min="0" max="100" value="62" />
               </div>
             </details>
             <div class="row transfer" style="margin-top: 12px">
-              <button class="secondary" id="sample" type="button">Load sample</button>
-              <button class="secondary" id="export-workspace" type="button">Export JSON</button>
-              <button class="secondary" id="import-workspace" type="button">Import workspace</button>
+              <button class="secondary" id="sample" type="button" data-zh="载入示例">Load sample</button>
+              <button class="secondary" id="export-workspace" type="button" data-zh="导出 JSON">Export JSON</button>
+              <button class="secondary" id="import-workspace" type="button" data-zh="导入工作区">Import workspace</button>
               <input id="workspace-file" type="file" accept=".json,application/json" hidden />
-              <button class="secondary" id="import-web" type="button" aria-describedby="web-hint">Import web evidence</button>
+              <button class="secondary" id="import-web" type="button" aria-describedby="web-hint" data-zh="导入网页证据">Import web evidence</button>
               <input id="web-file" type="file" accept=".jsonl,application/x-ndjson" hidden />
             </div>
-            <p class="small" id="web-hint">
+            <p class="small" id="web-hint" data-zh="选择 Wide Web Search 的 hits.jsonl 可保留每条摘录和检索轮次。results.jsonl 只提供汇总摘要。">
               Import hits.jsonl from Wide Web Search for individual excerpts and search rounds. A results.jsonl file provides summaries only.
             </p>
             <p class="small" id="web-status" role="status"></p>
             <details id="paste-web">
-              <summary>Paste search records</summary>
+              <summary data-zh="粘贴检索记录">Paste search records</summary>
               <div class="field">
-                <label for="web-text">Wide Web Search JSONL</label>
-                <textarea id="web-text" spellcheck="false" placeholder="One JSON object per line"></textarea>
-                <button type="button" class="secondary" id="add-web-text">Import pasted records</button>
+                <label for="web-text" data-zh="Wide Web Search 的 JSONL 记录">Wide Web Search JSONL</label>
+                <textarea id="web-text" spellcheck="false" placeholder="One JSON object per line" data-zh-placeholder="每行填写一个 JSON 对象"></textarea>
+                <button type="button" class="secondary" id="add-web-text" data-zh="导入粘贴的记录">Import pasted records</button>
               </div>
             </details>
             <div class="docs" id="docs"></div>
           </aside>
           <section class="workspace">
             <article class="panel answer">
-              <h2>Ask your local knowledge base</h2>
+              <h2 data-zh="搜索本地知识库">Ask your local knowledge base</h2>
               <div id="scope-label" class="field" hidden>
-                <label for="source-scope">Search and evaluate in</label>
+                <label for="source-scope" data-zh="检索与评测范围">Search and evaluate in</label>
                 <select id="source-scope">
-                  <option value="all">All sources</option>
-                  <option value="local">Local documents</option>
-                  <option value="snippet">Search snippets</option>
-                  <option value="excerpt">Page excerpts</option>
-                  <option value="supplied">Supplied excerpts</option>
+                  <option value="all" data-zh="全部来源">All sources</option>
+                  <option value="local" data-zh="本地文档">Local documents</option>
+                  <option value="snippet" data-zh="搜索摘要">Search snippets</option>
+                  <option value="excerpt" data-zh="网页摘录">Page excerpts</option>
+                  <option value="supplied" data-zh="手工导入的摘录">Supplied excerpts</option>
                 </select>
               </div>
               <div id="origin-controls" hidden>
                 <div class="field">
-                  <label for="round-scope">Report and search round</label>
+                  <label for="round-scope" data-zh="报告与检索轮次">Report and search round</label>
                   <select id="round-scope">
-                    <option value="">All reports and rounds</option>
+                    <option value="" data-zh="全部报告和轮次">All reports and rounds</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label for="change-scope">Compared with earlier rounds</label>
+                  <label for="change-scope" data-zh="与前几轮相比">Compared with earlier rounds</label>
                   <select id="change-scope">
-                    <option value="">All observations</option>
-                    <option value="new_url">New URL</option>
-                    <option value="new_evidence">Additional evidence</option>
-                    <option value="repeat">Repeated evidence</option>
+                    <option value="" data-zh="全部记录">All observations</option>
+                    <option value="new_url" data-zh="新网址">New URL</option>
+                    <option value="new_evidence" data-zh="旧网址的新内容">Additional evidence</option>
+                    <option value="repeat" data-zh="重复内容">Repeated evidence</option>
                   </select>
                 </div>
                 <p id="origin-count" class="small" role="status"></p>
-                <p class="small">
+                <p class="small" data-zh="轮次以各份报告的输入顺序为准。检索词不同也可能返回不同摘要，认定原文已修改前请打开来源核对。">
                   Rounds follow the order in each report. A new snippet can come from a different
                   query. Check the original page before treating it as a revision.
                 </p>
@@ -793,42 +826,42 @@
               <div class="question">
                 <input
                   id="query"
-                  aria-label="Question"
+                  aria-label="Question" data-zh-aria-label="提问"
                   aria-describedby="search-hint"
-                  placeholder="What does the workspace say about privacy?"
+                  placeholder="What does the workspace say about privacy?" data-zh-placeholder="例如，资料中如何说明隐私保护？"
                   maxlength="240"
-                /><button class="primary" id="ask" type="button">Search</button>
+                /><button class="primary" id="ask" type="button" data-zh="搜索">Search</button>
               </div>
-              <p class="small" id="search-hint">
+              <p class="small" id="search-hint" data-zh="用“双引号”匹配短语。下方摘录选自第一页匹配结果，点击引用可在证据区定位原句。">
                 Use “double quotes” for a phrase. Passages come from the first page of matches.
                 Select a citation to see the highlighted text.
               </p>
-              <div class="answer-body empty" id="answer" aria-live="polite">
+              <div class="answer-body empty" id="answer" aria-live="polite" data-zh="请先添加文档再提问。这里将显示相关原句及其出处。">
                 Add a document, then ask a question. Every answer will show its supporting chunks.
               </div>
-              <div class="metric"><span>Indexed chunks</span><strong id="chunk-count">0</strong></div>
-              <div class="metric"><span>Last query latency</span><strong id="latency">—</strong></div>
+              <div class="metric"><span data-zh="已索引片段">Indexed chunks</span><strong id="chunk-count">0</strong></div>
+              <div class="metric"><span data-zh="上次检索耗时">Last query latency</span><strong id="latency">—</strong></div>
             </article>
             <article class="panel">
-              <h2>Ranked evidence</h2>
+              <h2 data-zh="相关证据">Ranked evidence</h2>
               <p class="small" id="match-query"></p>
               <p class="small" id="match-count" role="status"></p>
               <details id="share-evidence">
-                <summary>Export matches</summary>
-                <p class="small" id="matches-hint">
+                <summary data-zh="导出匹配结果">Export matches</summary>
+                <p class="small" id="matches-hint" data-zh="包含当前显示的问题、所有页的匹配片段、引用和来源链接。分享前请检查 JSON 中的内容。">
                   Includes the displayed question, all matching chunks across pages, their
                   citations and source links. Review the JSON before sharing.
                 </p>
-                <button class="secondary" type="button" disabled id="export-matches" aria-describedby="matches-hint">
+                <button class="secondary" type="button" disabled id="export-matches" aria-describedby="matches-hint" data-zh="下载全部匹配记录">
                   Download all matches
                 </button>
               </details>
               <div id="evidence-pages" hidden>
-                <button type="button" class="secondary" id="previous-page">Previous</button>
-                <button type="button" class="secondary" id="next-page">Next</button>
+                <button type="button" class="secondary" id="previous-page" data-zh="上一页">Previous</button>
+                <button type="button" class="secondary" id="next-page" data-zh="下一页">Next</button>
               </div>
               <div class="hits" id="hits" aria-live="polite">
-                <p class="empty">No retrieval run yet.</p>
+                <p class="empty" data-zh="还没有执行检索。">No retrieval run yet.</p>
               </div>
             </article>
           </section>
@@ -836,12 +869,12 @@
       </section>
       <section class="view" id="view-library">
         <div class="panel">
-          <h2>Indexed document explorer</h2>
-          <p class="small">
+          <h2 data-zh="文档库">Indexed document explorer</h2>
+          <p class="small" data-zh="展开文档查看切分后的片段。移除单个来源会保留其他文档。">
             Inspect chunk boundaries and remove a source without losing the rest of the workspace.
           </p>
           <div class="field">
-            <label for="filter-docs">Filter by title, host, result ID, report or round (e.g. R2 #1)</label>
+            <label for="filter-docs" data-zh="按标题、主机名、结果编号、报告或轮次筛选（例如 R2 #1）">Filter by title, host, result ID, report or round (e.g. R2 #1)</label>
             <input type="search" id="filter-docs" aria-controls="library-docs" />
           </div>
           <p id="library-count" class="small" role="status"></p>
@@ -850,50 +883,39 @@
       </section>
       <section class="view" id="view-eval">
         <div class="panel">
-          <h2>Retrieval evaluation</h2>
-          <p class="small">
+          <h2 data-zh="检索评测">Retrieval evaluation</h2>
+          <p class="small" data-zh="使用三条示例查询，检查预期关键词是否出现在当前检索范围的前几条结果里。">
             Run a small local benchmark against the indexed corpus. It measures whether expected source
             terms appear in the top results.
           </p>
-          <button class="primary" id="run-eval" type="button">Run benchmark</button>
+          <button class="primary" id="run-eval" type="button" data-zh="运行评测">Run benchmark</button>
           <div class="eval-grid" id="eval-grid" style="margin-top: 16px">
-            <div class="score"><span>Hit rate</span><strong id="hit-rate">—</strong></div>
-            <div class="score"><span>MRR</span><strong id="mrr">—</strong></div>
-            <div class="score"><span>Queries</span><strong id="eval-count">0</strong></div>
+            <div class="score"><span data-zh="命中率">Hit rate</span><strong id="hit-rate">—</strong></div>
+            <div class="score"><span data-zh="平均倒数排名">MRR</span><strong id="mrr">—</strong></div>
+            <div class="score"><span data-zh="查询数">Queries</span><strong id="eval-count">0</strong></div>
           </div>
           <div class="hits" id="eval-results" style="margin-top: 16px"></div>
         </div>
       </section>
-      <section class="view" id="view-settings">
+      <section class="view" id="view-overview">
         <div class="panel">
-          <h2>Provider adapters</h2>
-          <p class="small">
-            The default engine is local and requires no credentials. These fields document a future
-            server-side adapter; values are never sent or persisted by this static build.
+          <h2 data-zh="已导入的资料">Imported sources</h2>
+          <p class="small" data-zh="这里统计整个文档库。一条检索记录可能同时包含摘录和摘要。">Source counts cover the whole library. One observation may provide both an excerpt and a snippet.</p>
+          <div id="source-totals"></div>
+          <h2 data-zh="各轮检索">Search rounds</h2>
+          <p class="small" data-zh="下方只统计已导入且有可用文字的记录。点击数量即可限定检索范围。只有标题的结果、访问限制及未完成查询请查看原检索报告。">
+            The counts below include imported observations with usable text. Select a count to search those records.
+            See the original search report for title-only results, access limits and unfinished searches.
           </p>
-          <div class="provider">
-            <div class="field wide">
-              <label for="provider-url">OpenAI-compatible base URL</label
-              ><input id="provider-url" placeholder="https://api.example.com/v1" />
-            </div>
-            <div class="field">
-              <label for="provider-model">Model</label
-              ><input id="provider-model" placeholder="embedding-model" />
-            </div>
-            <div class="field">
-              <label for="provider-key">API key (not stored)</label
-              ><input
-                id="provider-key"
-                type="password"
-                autocomplete="off"
-                placeholder="Only for a server adapter"
-              />
-            </div>
-          </div>
-          <p class="status" id="provider-status"></p>
+          <div id="source-rounds"></div>
+          <h2 data-zh="本地保存">Local storage</h2>
+          <p class="small" data-zh="本工具无需 API 密钥。浏览器存储可能被清理或达到上限。换设备前，请将工作区导出为 JSON 文件。">
+            No API key is needed. Browser storage can be cleared or limited. Save the workspace as JSON before moving to another device.
+          </p>
+          <button class="secondary" type="button" id="overview-save" data-zh="导出工作区">Export workspace</button>
         </div>
       </section>
-      <p class="footer">
+      <p class="footer" data-zh="检索在当前浏览器内完成 · 只有打开来源链接时才会访问对应网站">
         Local search stays in this browser · Opening a source link visits its publisher
       </p>
     </main>

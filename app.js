@@ -5,21 +5,75 @@
   const $ = (selector) => document.querySelector(selector);
   const $$ = (selector) => [...document.querySelectorAll(selector)];
   const storageKey = 'local-rag-studio';
-  const labels = {
-    snippet: 'Search snippet',
-    excerpt: 'Page excerpt',
-    supplied: 'Supplied excerpt',
-  };
+  const localeKey = storageKey + '-language';
+  let chinese = /^zh(?:-|$)/i.test(navigator.language);
+  try {
+    const locale = localStorage.getItem(localeKey);
+    if (locale === 'zh' || locale === 'en') chinese = locale === 'zh';
+  } catch {
+    // The interface also works when the browser disallows storage.
+  }
+  const t = (en, zh) => chinese ? zh : en;
+  // Collect only labels in the application shell, before importing user text.
+  const staticLabels = [];
+  for (const attr of ['', 'placeholder', 'aria-label']) {
+    const name = 'data-zh' + (attr ? '-' + attr : '');
+    for (const el of $$('[' + name + ']')) {
+      const en = attr ? el.getAttribute(attr) : el.textContent;
+      const zh = el.getAttribute(name);
+      staticLabels.push(() => {
+        if (!el.isConnected || (el.id === 'answer' && state.lastQuery)) return;
+        if (attr) el.setAttribute(attr, t(en, zh));
+        else el.textContent = t(en, zh);
+      });
+    }
+  }
+  const labels = {};
+  const changes = {};
+  let storageWarning = '';
+  let webMessage = () => '';
+
+  function languageLabels() {
+    document.documentElement.lang = t('en', 'zh-CN');
+    document.title = t('Local RAG Studio', 'Local RAG Studio · 本地知识库');
+    $('#language').textContent = t('中文', 'English');
+    $('#language').lang = t('zh-CN', 'en');
+    for (const apply of staticLabels) apply();
+    labels.snippet = t('Search snippet', '搜索摘要');
+    labels.excerpt = t('Page excerpt', '网页摘录');
+    labels.supplied = t('Supplied excerpt', '手工摘录');
+    changes.new_url = t('New URL', '新网址');
+    changes.new_evidence = t('Additional evidence', '旧网址的新内容');
+    changes.repeat = t('Repeated evidence', '重复内容');
+    $('#ingest-status').textContent = translatedWarning(storageWarning);
+    $('#web-status').textContent = webMessage();
+  }
+
+  function translatedWarning(message) {
+    if (!message || !chinese) return message;
+    if (message.startsWith('Changes are only in this tab.'))
+      return '本次修改仅保留在当前标签页。请在关闭前导出 JSON。';
+    const reasons = [
+      ['The saved workspace was cleared', '其他标签页已清空保存的工作区。'],
+      ['The saved workspace could not be read', '无法读取保存的工作区。'],
+      ['The saved workspace changed again', '保存的工作区又有新修改。'],
+      ['These copies do not share', '两个版本没有近期的共同记录。'],
+      ['The two copies could not be combined', '两个版本存在冲突，无法自动合并。'],
+    ];
+    const reason = reasons.find(([prefix]) => message.startsWith(prefix));
+    return reason ? reason[1] + '已暂停自动保存。选择版本前请先导出 JSON 保留当前修改。' : message;
+  }
+
+  function webStatus(en, zh) {
+    webMessage = () => t(en, zh);
+    $('#web-status').textContent = webMessage();
+  }
+
   const scope = $('#source-scope');
   const roundScope = $('#round-scope');
   const changeScope = $('#change-scope');
   const reportNames = new Map();
   const byResult = new Map();
-  const changes = {
-    new_url: 'New URL',
-    new_evidence: 'Additional evidence',
-    repeat: 'Repeated evidence',
-  };
   const state = {
     docs: [],
     settings: core.normalizeSettings(),
@@ -81,7 +135,8 @@
       rebuild(false);
     },
     warn(message, conflict) {
-      $('#ingest-status').textContent = message;
+      storageWarning = message;
+      $('#ingest-status').textContent = translatedWarning(message);
       $('#choose-copy').hidden = !conflict;
     },
     newId: uuid,
@@ -97,10 +152,10 @@
     if (event.key === null || event.key === storageKey) store.load();
   });
   $('#use-saved').addEventListener('click', () => {
-    if (confirm('Discard the changes in this tab and open the saved copy?')) store.load(true);
+    if (confirm(t('Discard the changes in this tab and open the saved copy?', '放弃当前标签页的修改并读取已保存的版本？'))) store.load(true);
   });
   $('#save-this-tab').addEventListener('click', () => {
-    if (confirm('Replace the saved workspace with the documents and settings in this tab?'))
+    if (confirm(t('Replace the saved workspace with the documents and settings in this tab?', '用当前标签页的文档和设置替换已保存的版本？')))
       store.save(true);
   });
 
@@ -122,15 +177,15 @@
       reports.get(origin.collection).add(origin.batch);
     }
     const selected = roundScope.value;
-    roundScope.replaceChildren(new Option('All reports and rounds', ''));
+    roundScope.replaceChildren(new Option(t('All reports and rounds', '全部报告和轮次'), ''));
     reportNames.clear();
     const keys = [...reports.keys()];
     let width = 8;
     while (new Set(keys.map((key) => key.slice(0, width))).size < keys.length) width += 4;
     for (const [key, batches] of reports) {
-      const name = 'Report ' + key.slice(0, width);
+      const name = t('Report ', '报告 ') + key.slice(0, width);
       reportNames.set(key, name);
-      roundScope.add(new Option(name + ' · all rounds', key));
+      roundScope.add(new Option(name + t(' · all rounds', ' · 全部轮次'), key));
       const ordered = [...batches].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
       for (const batch of ordered) {
         roundScope.add(new Option(name + ' · ' + batch, key + '/' + batch));
@@ -140,9 +195,69 @@
     if (roundScope.selectedIndex < 0) roundScope.value = '';
   }
 
+  function renderOverview() {
+    const totals = core.sourceOverview(state.docs);
+    const kinds = $('#source-totals');
+    kinds.replaceChildren();
+    for (const [kind, value] of Object.entries(totals.kinds)) {
+      const card = element('div', undefined, 'score');
+      card.append(element('span', kind === 'local' ? t('Local documents', '本地文档') : labels[kind]));
+      card.append(element('strong', value));
+      kinds.append(card);
+    }
+    const rounds = $('#source-rounds');
+    rounds.replaceChildren();
+    if (!totals.rounds.length) {
+      rounds.append(element('p', t(
+        'Import hits.jsonl from a combined search to review each round.',
+        '导入合并搜索的 hits.jsonl 后，可在这里核对每一轮记录。',
+      ), 'small'));
+      return;
+    }
+    for (const row of totals.rounds) {
+      const card = element('article', undefined, 'round-card');
+      const name = reportNames.get(row.collection) + ' · ' + row.batch;
+      const title = element('h3', name);
+      title.title = row.collection;
+      card.append(title);
+      card.append(element('p', t(
+        row.urls + ' unique URLs · ' + row.observations + ' observations',
+        row.urls + ' 个网址 · ' + row.observations + ' 条记录',
+      ), 'small'));
+      for (const key of ['new_url', 'new_evidence', 'repeat']) {
+        const open = action(changes[key] + ' · ' + row[key], () => {
+          scope.value = 'all';
+          roundScope.value = row.collection + '/' + row.batch;
+          changeScope.value = key;
+          refreshIndex();
+          $('[data-view="ask"]').click();
+          $('#query').focus();
+          $('#origin-controls').scrollIntoView({ block: 'center' });
+        });
+        open.setAttribute('aria-label', name + ' · ' + open.textContent);
+        open.disabled = !row[key];
+        card.append(open);
+      }
+      rounds.append(card);
+    }
+  }
+
   function currentScope() {
     const [collection = '', batch = ''] = roundScope.value.split('/');
     return { kind: scope.value, collection, batch, change: changeScope.value };
+  }
+
+  function selectionCount(records, distinct) {
+    if (records === undefined) {
+      const groups = core.selectEvidence(state.docs, currentScope());
+      records = groups.reduce((n, group) => n + group.references.length, 0);
+      distinct = groups.length;
+    }
+    const count = (n) => n + (n === 1 ? ' source' : ' sources');
+    $('#origin-count').textContent = t(
+      count(records) + ' selected · ' + count(distinct) + ' used for ranking',
+      '选中 ' + records + ' 份资料 · 去重后 ' + distinct + ' 份参与排序',
+    );
   }
 
   function refreshIndex() {
@@ -160,9 +275,7 @@
       for (const chunk of index.get(doc.id)) selected.push({ ...chunk, references });
     }
     library = core.retrievalIndex(selected);
-    const count = (n) => n + (n === 1 ? ' source' : ' sources');
-    $('#origin-count').textContent =
-      count(records) + ' selected · ' + count(groups.length) + ' used for ranking';
+    selectionCount(records, groups.length);
     $('#chunk-count').textContent = selected.length;
     refreshResults();
   }
@@ -181,6 +294,7 @@
       index.set(doc.id, chunks);
     }
     refreshOrigins();
+    renderOverview();
     renderDocs();
     refreshIndex();
     if (save) store.save();
@@ -191,14 +305,21 @@
     return { id: uuid(), name, text, createdAt: new Date().toISOString() };
   }
 
+  function sourceError(message) {
+    if (!chinese) return message;
+    if (message === 'This document is empty.') return '文档内容为空。';
+    if (message.startsWith('Split this document')) return '请将文档拆分为不超过 500,000 个字符的文件。';
+    return '无法读取这个文件，请检查格式和访问权限。';
+  }
+
   function addDoc(name, text) {
     try {
       state.docs.unshift(makeDoc(name, text));
       rebuild();
-      notice('Indexed ' + name);
+      notice(t('Indexed ', '已加入索引 · ') + name);
       return true;
     } catch (error) {
-      notice(error.message);
+      notice(sourceError(error.message));
       return false;
     }
   }
@@ -210,20 +331,19 @@
       try {
         incoming.push(makeDoc(file.name, await file.text()));
       } catch (error) {
-        errors.push(file.name + ' · ' + error.message);
+        errors.push(file.name + ' · ' + sourceError(error.message));
       }
     }
     if (incoming.length) {
       state.docs.unshift(...incoming);
       rebuild();
     }
-    if (errors.length) notice('Skipped ' + errors.length + '. ' + errors[0]);
-    else if (incoming.length) notice('Indexed ' + incoming.length + ' file(s).');
+    if (errors.length) notice(t('Skipped ' + errors.length + '. ', '跳过 ' + errors.length + ' 个文件。') + errors[0]);
+    else if (incoming.length) notice(t('Indexed ' + incoming.length + ' file(s).', '已为 ' + incoming.length + ' 个文件建立索引。'));
   }
 
   async function importWeb(input) {
-    const output = $('#web-status');
-    output.textContent = 'Reading search records…';
+    webStatus('Reading search records…', '正在读取检索记录…');
     $('#import-web').disabled = true;
     $('#add-web-text').disabled = true;
     try {
@@ -240,29 +360,31 @@
         roundScope.value = changeScope.value = '';
         rebuild();
       }
-      output.textContent =
-        batch.lines +
-        ' rows · ' +
-        count +
-        ' added (' +
-        quotes +
-        ' excerpts, ' +
-        (count - quotes) +
-        ' snippets) · ' +
-        (batch.docs.length - count) +
-        ' duplicates · ' +
-        batch.skipped +
-        ' rows without usable text.';
+      const duplicates = batch.docs.length - count;
+      webStatus(
+        batch.lines + ' rows · ' + count + ' added (' + quotes + ' excerpts, ' +
+          (count - quotes) + ' snippets) · ' + duplicates + ' duplicates · ' +
+          batch.skipped + ' rows without usable text.',
+        '共 ' + batch.lines + ' 行，新增 ' + count + ' 份资料（' + quotes + ' 条摘录、' +
+          (count - quotes) + ' 条摘要），跳过 ' + duplicates + ' 份重复资料和 ' +
+          batch.skipped + ' 行无可用正文的记录。',
+      );
       if (pasted && batch.docs.length) $('#web-text').value = '';
-      notice('Added ' + count + (count === 1 ? ' web source.' : ' web sources.'));
+      notice(t('Added ' + count + (count === 1 ? ' web source.' : ' web sources.'), '已添加 ' + count + ' 份网页资料。'));
     } catch (error) {
       if (error.name === 'NotReadableError') {
-        output.textContent =
-          'The browser could not read this file. Paste the JSONL text below to import it.';
+        webStatus(
+          'The browser could not read this file. Paste the JSONL text below to import it.',
+          '浏览器无法读取文件。请在下面粘贴 JSONL 文本导入。',
+        );
         $('#paste-web').open = true;
         $('#web-text').focus();
       } else {
-        output.textContent = error.message || 'Cannot read search records.';
+        const line = error.message?.match(/Cannot import line (\d+)/);
+        const detail = line
+          ? '第 ' + line[1] + ' 行无法导入。请选择 Wide Web Search 的 hits.jsonl 或 results.jsonl。'
+          : error.message === 'The search file is empty.' ? '检索文件为空。' : '无法读取检索记录。';
+        webStatus(error.message || 'Cannot read search records.', detail);
       }
     } finally {
       $('#import-web').disabled = false;
@@ -279,38 +401,50 @@
       reportNames.get(origin.collection),
       positionLabel(origin),
       changes[origin.change],
-      'Combined #' + origin.hit,
-      origin.fetchedAt ? 'Fetched ' + origin.fetchedAt : '',
-      origin.timeMatch && origin.timeMatch !== 'any' ? 'Original date range · ' + origin.timeMatch : '',
+      t('Combined #', '合并后 #') + origin.hit,
+      origin.fetchedAt ? t('Fetched ', '收集于 ') + origin.fetchedAt : '',
+      origin.timeMatch && origin.timeMatch !== 'any' ? t(
+        'Original date range · ' + origin.timeMatch,
+        '原日期范围 · ' + ({
+          inside: '范围内', outside: '范围外', unknown: '日期不明',
+          uncertain: '日期不精确', conflict: '日期冲突',
+        })[origin.timeMatch],
+      ) : '',
     ];
     const line = element('div', values.filter(Boolean).join(' · '), 'origin-line');
     line.title = origin.collection;
     return line;
   }
 
+  const dateLabels = new Map([
+    ['updated', '更新'], ['published', '发布'], ['first_published', '首次出版'],
+    ['asked', '提问'], ['indexed', '收录'], ['submitted', '提交'], ['catalog_date', '登记'],
+  ]);
+
   function sourceInfo(web, references = []) {
     const info = element('div', undefined, 'web-info');
     const domain = new URL(web.url).host;
-    const link = element('a', 'Open source · ' + domain, 'source-link');
+    const link = element('a', t('Open source · ', '查看原文 · ') + domain, 'source-link');
     link.href = web.url;
     link.target = '_blank';
     link.title = web.url;
     link.rel = 'noopener noreferrer nofollow';
     link.referrerPolicy = 'no-referrer';
-    const date = web.date ? (web.dateKind || 'date') + ' ' + web.date : '';
+    const kind = t(web.dateKind || 'date', dateLabels.get(web.dateKind) || web.dateKind || '日期');
+    const date = web.date ? kind + ' ' + web.date : '';
     const parts = [web.provider, web.publisher, date, web.resultId, web.locator].filter(Boolean);
     info.append(element('strong', labels[web.kind], 'source-kind'), link, parts.join(' · '));
     if (web.origin) info.append(originLine(web.origin));
     if (references.length > 1) {
       const details = element('details', undefined, 'origin-list');
-      details.append(element('summary', references.length + ' matching records for this passage'));
+      details.append(element('summary', references.length + t(' matching records for this passage', ' 条记录包含此片段')));
       const list = element('ul');
       details.addEventListener('toggle', () => {
         if (!details.open || list.childElementCount) return;
         for (const ref of references) {
           const item = element('li');
           if (ref.web.origin) item.append(originLine(ref.web.origin));
-          else item.textContent = 'Source without a search round';
+          else item.textContent = t('Source without a search round', '未注明检索轮次的来源');
           list.append(item);
         }
       });
@@ -342,21 +476,24 @@
       else row.hidden = !row.dataset.search.includes(term);
       if (!row.hidden) visible++;
     }
-    $('#library-count').textContent = visible + ' of ' + rows.length + ' sources';
+    $('#library-count').textContent = t(
+      visible + ' of ' + rows.length + (rows.length === 1 ? ' source' : ' sources'),
+      '显示 ' + visible + ' 份，共 ' + rows.length + ' 份资料',
+    );
   }
 
   function chunkViewer(id, chunks) {
     const details = element('details');
-    const summary = element('summary', 'Inspect chunks');
+    const summary = element('summary', t('Inspect chunks', '查看片段'));
     const content = element('p', '', 'chunk-view');
     const counter = element('span');
     const controls = element('div', undefined, 'chunk-pages');
     let page = 0;
-    const previous = action('Previous', () => show(page - 1));
-    const next = action('Next', () => show(page + 1));
+    const previous = action(t('Previous', '上一段'), () => show(page - 1));
+    const next = action(t('Next', '下一段'), () => show(page + 1));
     function show(i) {
       page = i;
-      counter.textContent = page + 1 + ' of ' + chunks.length;
+      counter.textContent = page + 1 + t(' of ', ' / ') + chunks.length;
       previous.disabled = page === 0;
       next.disabled = page === chunks.length - 1;
       content.textContent = chunks[page].text;
@@ -383,7 +520,7 @@
     inspections.clear();
     for (const box of [$('#docs'), $('#library-docs')]) {
       box.replaceChildren();
-      if (!state.docs.length) box.append(element('p', 'No documents indexed yet.', 'empty'));
+      if (!state.docs.length) box.append(element('p', t('No documents indexed yet.', '还没有已索引的文档。'), 'empty'));
       for (const doc of state.docs) {
         const chunks = index.get(doc.id);
         const row = element('div', undefined, 'doc');
@@ -393,9 +530,9 @@
           element(
             'span',
             chunks.length +
-              (chunks.length === 1 ? ' chunk · ' : ' chunks · ') +
+              t(chunks.length === 1 ? ' chunk · ' : ' chunks · ', ' 个片段 · ') +
               doc.text.length.toLocaleString() +
-              ' chars',
+              t(' chars', ' 个字符'),
           ),
         );
         if (box.id === 'library-docs') {
@@ -430,15 +567,15 @@
           info.append(element('span', labels[doc.web.kind] + hint + ' · ' + new URL(doc.web.url).host));
         }
         const remove = action(
-          'Remove',
+          t('Remove', '移除'),
           () => {
             state.docs = state.docs.filter((item) => item.id !== doc.id);
             rebuild();
-            notice('Removed ' + doc.name);
+            notice(t('Removed ', '已移除 · ') + doc.name);
           },
           'icon',
         );
-        remove.setAttribute('aria-label', 'Remove ' + doc.name);
+        remove.setAttribute('aria-label', t('Remove ', '移除 ') + doc.name);
         row.append(info, remove);
         box.append(row);
       }
@@ -473,12 +610,16 @@
       previous.disabled = start === 0;
       next.disabled = start + hits.length >= results.total;
       $('#evidence-pages').hidden = results.total <= size;
+      const range = start + 1 + '–' + (start + hits.length);
       $('#match-count').textContent = results.total
-        ? start + 1 + '–' + (start + hits.length) + ' of ' + results.total + ' matching chunks'
-        : '0 matching chunks';
+        ? t(
+          range + ' of ' + results.total + (results.total === 1 ? ' matching chunk' : ' matching chunks'),
+          '第 ' + range + ' 个片段，共匹配 ' + results.total + ' 个',
+        )
+        : t('0 matching chunks', '没有匹配的片段');
       box.replaceChildren();
       if (!hits.length)
-        box.append(element('p', 'No matching evidence. Try a broader question.', 'empty'));
+        box.append(element('p', t('No matching evidence. Try a broader question.', '未找到匹配的证据。请试试范围更广的问题。'), 'empty'));
       hits.forEach((hit, index) => {
         const rank = start + index;
         const article = element('article', undefined, 'hit');
@@ -486,19 +627,19 @@
         article.tabIndex = -1;
         const header = element('header');
         header.append(
-          element('strong', '[' + (rank + 1) + '] ' + hit.name + ' · chunk ' + (hit.position + 1)),
-          element('span', 'Score ' + hit.score.toFixed(3)),
+          element('strong', '[' + (rank + 1) + '] ' + hit.name + t(' · chunk ', ' · 片段 ') + (hit.position + 1)),
+          element('span', t('Score ', '得分 ') + hit.score.toFixed(3)),
         );
         const scores = element(
           'div',
-          'Term coverage ' +
+          t('Term coverage ', '词项覆盖率 ') +
             Math.round(hit.lexical * 100) +
-            '% · TF-IDF cosine ' +
+            t('% · TF-IDF cosine ', '% · TF-IDF 余弦相似度 ') +
             hit.similarity.toFixed(3),
           'small',
         );
         const context = action(
-          'Inspect in library',
+          t('Inspect in library', '在文档库查看'),
           () => inspections.get(hit.documentId)?.(hit.position),
           'context',
         );
@@ -516,7 +657,10 @@
           const count = byResult.get(hit.web.resultId);
           if (count > 1) {
             article.append(action(
-              'Compare all ' + count + ' records for this URL in the library',
+              t(
+                'Compare all ' + count + ' records for this URL in the library',
+                '在文档库对照此网址的全部 ' + count + ' 条记录',
+              ),
               () => compareInLibrary(hit.web.resultId),
               'compare',
             ));
@@ -565,7 +709,7 @@
         const output = core.exportMatches(query, results, settings, filters);
         downloadJSON(output, 'local-rag-matches.json');
       } catch {
-        notice('Could not export matches. Try a smaller source selection.');
+        notice(t('Could not export matches. Try a smaller source selection.', '无法导出匹配结果，请缩小检索范围。'));
       }
     };
     const body = $('#answer');
@@ -573,8 +717,8 @@
     body.replaceChildren();
     if (!excerpts.length) {
       body.textContent = hits.length
-        ? 'No passage matched closely enough to quote. Review the ranked evidence below.'
-        : 'No evidence matched this question yet.';
+        ? t('No passage matched closely enough to quote. Review the ranked evidence below.', '没有匹配程度足够高的句子，请查看相关证据。')
+        : t('No evidence matched this question yet.', '当前范围内还没有匹配该问题的证据。');
     }
     for (const { sentence, rank } of excerpts) {
       const source = hits[rank];
@@ -590,7 +734,7 @@
       p.append(citation);
       body.append(p);
     }
-    $('#latency').textContent = Math.round(performance.now() - start) + ' ms';
+    $('#latency').textContent = Math.round(performance.now() - start) + t(' ms', ' 毫秒');
   }
 
   function runEval() {
@@ -615,7 +759,7 @@
         reciprocal += 1 / (rank + 1);
       }
       out.append(
-        element('p', query + ' · ' + (rank >= 0 ? 'hit at rank ' + (rank + 1) : 'miss'), 'small'),
+        element('p', query + ' · ' + (rank >= 0 ? t('hit at rank ', '命中排名 ') + (rank + 1) : t('miss', '未命中')), 'small'),
       );
     }
     $('#hit-rate').textContent = Math.round((found / cases.length) * 100) + '%';
@@ -648,14 +792,16 @@
       syncControls();
       rebuild();
       notice(
-        'Imported ' +
-          (state.docs.length - before) +
-          ' source(s). ' +
-          (before ? 'Current settings retained.' : 'Workspace settings restored.'),
+        t(
+          'Imported ' + (state.docs.length - before) + ' source(s). ' +
+            (before ? 'Current settings retained.' : 'Workspace settings restored.'),
+          '已导入 ' + (state.docs.length - before) + ' 份资料。' +
+            (before ? '保留当前设置。' : '已恢复工作区设置。'),
+        ),
       );
     } catch {
       notice(
-        'Cannot read this workspace. Check the JSON format and the 500,000 character limit per source.',
+        t('Cannot read this workspace. Check the JSON format and the 500,000 character limit per source.', '无法读取工作区。请核对 JSON 格式，每份资料最多 500,000 个字符。'),
       );
     }
   }
@@ -733,7 +879,7 @@
   });
   $('#add-note').addEventListener('click', () => {
     const text = $('#paste').value.trim();
-    if (!text) return notice('Paste a note first');
+    if (!text) return notice(t('Paste a note first', '请先粘贴笔记内容。'));
     const title = $('#note-title').value.trim() || 'pasted-note.md';
     if (addDoc(title, text)) {
       $('#paste').value = '';
@@ -743,7 +889,7 @@
   $('#ask').addEventListener('click', () => {
     const query = $('#query').value.trim();
     if (query) answer(query);
-    else notice('Ask a question first');
+    else notice(t('Ask a question first', '请先输入问题。'));
   });
   $('#query').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.isComposing) $('#ask').click();
@@ -760,10 +906,24 @@
       );
     }),
   );
-  $('#provider-key').addEventListener('input', () => {
-    $('#provider-status').textContent = 'Kept in memory only. This static engine never submits it.';
-  });
+  $('#overview-save').addEventListener('click', exportWorkspace);
   $('.search-settings').open = window.matchMedia('(min-width: 981px)').matches;
+  $('#language').addEventListener('click', () => {
+    chinese = !chinese;
+    try {
+      localStorage.setItem(localeKey, t('en', 'zh'));
+    } catch {
+      // A language preference is optional.
+    }
+    $('#toast').classList.remove('show');
+    languageLabels();
+    refreshOrigins();
+    renderOverview();
+    renderDocs();
+    refreshResults();
+    selectionCount();
+  });
+  languageLabels();
   syncControls();
   rebuild(false);
   store.load();

@@ -325,6 +325,37 @@ function normalizeSettings(raw = {}) {
   };
 }
 
+// A single observation can supply both a quotation and a snippet. Count it
+// only once in the overview, even when it contributes two searchable sources.
+function sourceOverview(docs) {
+  const kinds = { local: 0, snippet: 0, excerpt: 0, supplied: 0 };
+  const rounds = new Map();
+  for (const doc of docs) {
+    kinds[doc.web?.kind || 'local']++;
+    const origin = doc.web?.origin;
+    if (!origin) continue;
+    const { collection, batch, hit, change } = origin;
+    const key = collection + '/' + batch;
+    if (!rounds.has(key)) {
+      rounds.set(key, {
+        collection, batch, seen: new Set(), links: new Set(),
+        new_url: 0, new_evidence: 0, repeat: 0,
+      });
+    }
+    const row = rounds.get(key);
+    row.links.add(doc.web.resultId);
+    if (!row.seen.has(hit)) row[change]++;
+    row.seen.add(hit);
+  }
+  return {
+    kinds,
+    rounds: [...rounds.values()]
+      .map(({ seen, links, ...rest }) => ({ ...rest, observations: seen.size, urls: links.size }))
+      .sort((a, b) => a.collection.localeCompare(b.collection) ||
+        Number(a.batch.slice(1)) - Number(b.batch.slice(1))),
+  };
+}
+
 // Share the ranked evidence without exporting the whole workspace. Rank and
 // chunk numbers start at 1, as in the on-screen citations. Preserve all
 // selected origins, including multiple records behind one indexed passage.
@@ -561,6 +592,7 @@ const api = {
   normalizeSettings,
   normalizeWeb,
   selectEvidence,
+  sourceOverview,
   exportMatches,
   checkSource,
   mergeWorkspace,

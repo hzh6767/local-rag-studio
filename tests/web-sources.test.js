@@ -336,3 +336,18 @@ test('empty and incomplete match exports are distinguishable', () => {
   assert.deepEqual(empty.sources, []);
   assert.throws(() => core.exportMatches('q', { total: 2, page: () => [] }), /Incomplete/);
 });
+
+test('the overview counts observations once when the same hit contributed two texts', () => {
+  const both = collected('R1', 'new_url', {
+    kind: 'page_excerpt', quote: 'Page words', locator: 'paragraph 17',
+  });
+  const revised = collected('R2', 'new_evidence');
+  const repeat = collected('R2', 'repeat', { id: 3, original_hit: 2 });
+  const docs = pack(revised, repeat, both, item).docs;
+  const totals = core.sourceOverview([{ name: 'Local' }, ...docs]);
+  assert.deepEqual(totals.kinds, { local: 1, excerpt: 1, supplied: 0, snippet: 4 });
+  assert.deepEqual(totals.rounds, [
+    { collection, batch: 'R1', urls: 1, observations: 1, new_url: 1, new_evidence: 0, repeat: 0 },
+    { collection, batch: 'R2', urls: 1, observations: 2, new_url: 0, new_evidence: 1, repeat: 1 },
+  ]);
+});
