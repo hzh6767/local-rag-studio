@@ -360,3 +360,52 @@ test('source ranges identify the selected sentence even if its text occurs earli
   assert.equal(single.sourceRange, undefined);
   assert.equal(core.excerpts('telescope', [single])[0].sourceRange, undefined);
 });
+
+test('zero offsets and first-chunk singletons are real postings', () => {
+  const library = index('horizon beacon', 'beacon today', 'other passage');
+  for (const word of ['horizon', 'today', 'beacon']) {
+    const hits = library.retrieve(word);
+    assert.equal(hits.length, word === 'beacon' ? 2 : 1);
+    assert.equal(hits[0].lexical, 1);
+    assert.ok(hits[0].similarity > 0);
+  }
+  assert.equal(library.retrieve('horizon')[0].id, 0);
+});
+
+test('word pairs influence cosine but cannot replace terms or literal phrases', () => {
+  const library = index('station rover', 'rover station', 'other');
+  const hits = library.retrieve('rover station');
+  assert.deepEqual(hits.map((hit) => hit.id), [1, 0]);
+  assert.deepEqual(hits.map((hit) => hit.lexical), [1, 1]);
+  assert.ok(hits[0].similarity > hits[1].similarity);
+  assert.deepEqual(library.retrieve('rover station', 1).map((hit) => hit.id), [0, 1]);
+  assert.deepEqual(library.retrieve('"rover station"').map((hit) => hit.id), [1]);
+  assert.equal(index('rover in the station').search('"rover station"').total, 0);
+  assert.equal(index('S').search("what's").total, 0);
+  assert.equal(index('S', 'station').search('station’s').total, 1);
+  assert.equal(index('S').search('S').total, 1);
+});
+
+test('repeat frequencies are symmetric and pairs follow the original question', () => {
+  const library = index('green', 'green green', 'green green green');
+  const hits = library.retrieve('green green');
+  assert.equal(hits[0].id, 1);
+  assert.ok(Math.abs(hits[0].similarity - 1) < 1e-12);
+  assert.ok(hits.every((h) => h.lexical === 1 && h.similarity <= 1 + 1e-12));
+  const loop = index('north east road', 'east north road');
+  assert.equal(loop.retrieve('north east north road')[0].id, 1);
+});
+
+test('large vocabularies preserve order without collisions or query-dependent keys', () => {
+  const words = Array.from({ length: 65536 }, (_, i) => 'x' + i);
+  const docs = [];
+  for (let i = 0; i < words.length; i += 256) docs.push(words.slice(i, i + 256).join(' '));
+  const library = index(...docs, 'zebra zinnia', 'zinnia zebra');
+  const first = library.retrieve('zinnia zebra');
+  assert.equal(first.length, 2);
+  assert.equal(first[0].text, 'zinnia zebra');
+  assert.ok(Math.abs(first[0].similarity - 1) < 1e-12);
+  assert.equal(library.search('unknown terms').total, 0);
+  assert.deepEqual(library.retrieve('zinnia zebra'), first);
+  assert.equal(library.retrieve('x0 x1')[0].id, 0);
+});

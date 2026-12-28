@@ -133,16 +133,18 @@ const questionWords = new Set(
   'can could did have i many me please should tell who will would'.split(' '),
 );
 function focusTerms(query) {
-  const content = query
+  // An English possessive alone must not add a search for the letter S.
+  const words = query.replace(/(?<=[a-z])['’]s\b/giu, '');
+  const content = words
     .replace(
       /请问|告诉我|我想知道|什么时候|是什么|有什么|怎么样|多少钱|为什么|多少|如何|怎么|哪里|哪儿|几点钟?|几个|是否|我们|你们|关于/gu,
       ' ',
     )
     .replace(/[的了呢吗吧是在]/gu, ' ');
-  const pieces = [...new Set(terms(content).filter((word) => !questionWords.has(word)))];
+  const pieces = terms(content).filter((word) => !questionWords.has(word));
   const strong = pieces.filter((word) => !/^\p{Script=Han}$/u.test(word));
   if (strong.length) return strong;
-  return pieces.length ? pieces : [...new Set(terms(query))];
+  return pieces.length ? pieces : terms(words);
 }
 
 function fold(text) {
@@ -158,8 +160,13 @@ function prepareQuery(query) {
   // Single ISO dates and numbers must match as a whole, even at a cut.
   const literal = normalized(query);
   if (/^\d{4}-\d{2}-\d{2}$/u.test(literal) || numericLiteral.test(literal)) phrases.push(literal);
-  const tokens = focusTerms(query);
-  return { tokens, vector: vectorFromTerms(terms(query)), phrases: [...new Set(phrases)] };
+  const sequence = focusTerms(query);
+  return {
+    tokens: [...new Set(sequence)],
+    sequence,
+    vector: vectorFromTerms(terms(query)),
+    phrases: [...new Set(phrases)],
+  };
 }
 
 // Use string offsets in the folded document. An index just past an astral
@@ -391,10 +398,53 @@ function scoreChunk(query, chunkTerms, chunkVector, lexicalWeight) {
   return blend(lexical, cosine(prepared.vector, chunkVector), lexicalWeight);
 }
 
-function termCounts(text) {
+// Give adjacent non-Han content words a small role in cosine similarity.
+// They cannot produce a match on their own or add to term coverage. A
+// literal phrase still needs a separate check against the original text.
+// Keep common pair keys compact. Terms never contain spaces, so a text key
+// also works for unknown words and vocabularies over 65,536 distinct words.
+function pairFeatures() {
+  const ids = new Map();
+  const radix = 65536;
+  return function expand(tokens, indexing = false) {
+    const pairs = [];
+    let previous;
+    for (const token of tokens) {
+      if (isHan.test(token)) {
+        previous = undefined;
+        continue;
+      }
+      if (indexing && !ids.has(token)) ids.set(token, ids.size);
+      if (previous !== undefined) {
+        const a = ids.get(previous);
+        const b = ids.get(token);
+        pairs.push(a < radix && b < radix ? a * radix + b : previous + ' ' + token);
+      }
+      previous = token;
+    }
+    return pairs.length ? tokens.concat(pairs) : tokens;
+  };
+}
+
+function isPair(feature) {
+  return typeof feature === 'number' || feature.includes(' ');
+}
+
+function coverageWeight(feature, weight) {
+  if (isPair(feature)) return 0;
+  return isHan.test(feature) ? weight : weight ** 1.5;
+}
+
+function termCounts(features) {
   const counts = new Map();
-  for (const term of terms(text)) counts.set(term, (counts.get(term) || 0) + 1);
+  for (const term of features) counts.set(term, (counts.get(term) || 0) + 1);
   return counts;
+}
+
+function termWeight(term, frequency) {
+  if (frequency === 1) return 1;
+  const strength = !isPair(term) && isHan.test(term) ? 1 : 0.5;
+  return 1 + strength * Math.log(frequency);
 }
 
 // Keep just enough word context for excerpts. A result never needs to
@@ -404,13 +454,15 @@ const edges = new WeakMap();
 // Each posting carries one exact term frequency per chunk. Only matching
 // postings contribute to the weighted coverage and sparse TF-IDF cosine.
 function retrievalIndex(chunks) {
+  const expand = pairFeatures();
   const postings = new Map();
+  let entries = 0;
   const bridges = new Map();
   const extra = new Map();
   const norms = new Float64Array(chunks.length);
   const idf = (frequency) => 1 + Math.log((chunks.length + 1) / (frequency + 1));
   chunks.forEach((chunk, index) => {
-    const counts = termCounts(indexedText(chunk));
+    const counts = termCounts(expand(terms(indexedText(chunk)), true));
     const source = sourceOf(chunk);
     if (source && source.ranges.length > 1) {
       const bridge = wordLayout(source).wordRanges[chunk.position].bridge;
@@ -422,34 +474,66 @@ function retrievalIndex(chunks) {
       }
     }
     for (const [term, frequency] of counts) {
-      if (!postings.has(term)) postings.set(term, []);
-      postings.get(term).push(index, 1 + Math.log(frequency));
+      entries++;
+      const current = postings.get(term);
+      // Most pairs appear once. Defer allocation until a second occurrence.
+      if (current === undefined && frequency === 1) {
+        postings.set(term, index);
+      } else {
+        const list = typeof current === 'number' ? [current, 1] : current || [];
+        list.push(index, termWeight(term, frequency));
+        if (list !== current) postings.set(term, list);
+      }
     }
   });
-  const rarityOf = (term) => idf((postings.get(term)?.length || 0) / 2 + (extra.get(term) || 0));
-  for (const [term, list] of postings) {
-    const rarity = rarityOf(term);
+
+  // Store one run per feature as [count, chunk, weight, chunk, weight, ...].
+  // Replace the temporary lists with offsets so a large library doesn't need
+  // to keep a separate array per term. The first valid offset is zero.
+  const table = new Float64Array(postings.size + 2 * entries);
+  function rarity(term, count) {
+    return (isPair(term) ? 0.75 : 1) * idf(count + (extra.get(term) || 0));
+  }
+  function rarityOf(term) {
+    const offset = postings.get(term);
+    return rarity(term, offset === undefined ? 0 : table[offset]);
+  }
+  let cursor = 0;
+  for (const [term, value] of postings) {
+    postings.set(term, cursor);
+    const list = typeof value === 'number' ? [value, 1] : value;
+    const weight = rarity(term, list.length / 2);
+    table[cursor++] = list.length / 2;
     for (let j = 0; j < list.length; j += 2) {
-      const value = list[j + 1] * rarity;
-      list[j + 1] = value;
-      norms[list[j]] += value * value;
+      const index = list[j];
+      const factor = list[j + 1] * weight;
+      table[cursor++] = index;
+      table[cursor++] = factor;
+      norms[index] += factor * factor;
     }
   }
   function search(query, lexicalWeight = 0.62) {
-    const { tokens, phrases } = prepareQuery(query);
+    const { tokens, sequence, phrases } = prepareQuery(query);
     if (!tokens.length && !phrases.length) return { total: 0, page: () => [] };
     const overlap = new Float64Array(chunks.length);
     const dot = new Float64Array(chunks.length);
     let total = 0;
     let squared = 0;
-    for (const token of tokens) {
-      const list = postings.get(token) || [];
+    // Build pairs before removing repetitions to preserve the query order.
+    const wanted = termCounts(expand(sequence));
+    for (const [token, frequency] of wanted) {
+      const start = postings.get(token);
       const weight = rarityOf(token);
-      total += weight;
-      squared += weight * weight;
-      for (let j = 0; j < list.length; j += 2) {
-        overlap[list[j]] += weight;
-        dot[list[j]] += list[j + 1] * weight;
+      const importance = coverageWeight(token, weight);
+      total += importance;
+      const factor = termWeight(token, frequency) * weight;
+      squared += factor * factor;
+      if (start === undefined) continue;
+      const end = start + 1 + 2 * table[start];
+      for (let j = start + 1; j < end; j += 2) {
+        const index = table[j];
+        overlap[index] += importance;
+        dot[index] += table[j + 1] * factor;
       }
     }
     const matches = [];
@@ -465,19 +549,19 @@ function retrievalIndex(chunks) {
     }
     const spans = exact ? exact.spans : tokens.flatMap((token) => bridges.get(token) || []);
     if (spans.length) {
-      const wanted = new Set(tokens);
       for (const { index, endPosition } of spans) {
         const text = passageText(chunks[index], endPosition);
         let coverage = 0;
         let product = 0;
         let norm = 0;
-        for (const [term, frequency] of termCounts(indexedText(chunks[index], endPosition))) {
+        const features = expand(terms(indexedText(chunks[index], endPosition)));
+        for (const [term, frequency] of termCounts(features)) {
           const weight = rarityOf(term);
-          const value = (1 + Math.log(frequency)) * weight;
+          const value = termWeight(term, frequency) * weight;
           norm += value * value;
           if (wanted.has(term)) {
-            coverage += weight;
-            product += weight * value;
+            coverage += coverageWeight(term, weight);
+            product += termWeight(term, wanted.get(term)) * weight * value;
           }
         }
         rank(index, coverage, product, norm, { text, endPosition });
