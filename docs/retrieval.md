@@ -87,6 +87,19 @@ git show v1.3.0:rag-core.js > /tmp/rag-130.cjs
 node scripts/measure-boundaries.cjs /tmp/rag-130.cjs
 ~~~
 
+## Check PDF quotations and nearby values in 1.6.0
+
+Run `node scripts/measure-pdf.cjs` from the source tree. Two generated station records put a correction in one sentence and the reading in the next. Each test places a prefix of supplementary Han characters before the heading and uses a nonzero offset on page 3. It varies chunk size over 180, 221, 253, 300 and 480 UTF-16 code units with overlaps of 0, 40 and 80. Each case imports one record and searches for the quoted heading terms.
+
+| Query | Placements | With a citation | Reading intact in a cited chunk | Reading intact in labeled context |
+| --- | ---: | ---: | ---: | ---: |
+| `"记录风速"` | 1,920 | 1,920 | 1,852 | 1,920 |
+| `"wind speed"` | 1,650 | 1,650 | 1,581 | 1,650 |
+
+The direct quotation stays inside its ranked chunk. Adjacent context can reach across a chunk cut within the same imported excerpt of up to 300 code points. The script reconstructs each match, citation and context from the original UTF-16 source range and the extracted page's code-point range. It checks `extendsChunk` separately. Context never raises a retrieval score. Numeric fragments at a chunk boundary can move into the labeled context. A retained tab separates PDF columns.
+
+These are correlated placements of two synthetic readings. They test the imported positions and text boundaries. They cannot measure attachment discovery, OCR quality, whether a scanned table was parsed correctly or whether a statement is accurate.
+
 ## Reproduce the paragraph benchmark
 
 Use Node.js 18 or newer. The measurements above used Node.js 24.22.3. Download [cmrc2018_dev.json](https://raw.githubusercontent.com/ymcui/cmrc2018/master/squad-style-data/cmrc2018_dev.json) and [dev-v1.1.json](https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json) locally. The tool accepts absolute paths and makes no requests.
