@@ -11,16 +11,14 @@ const graphemes =
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : null;
 
+const tokenRuns = /\p{Script=Han}+|\p{N}+(?:\.\p{N}+)+|(?:(?!\p{Script=Han})[\p{L}\p{N}\p{M}])+/gu;
+const isHan = /\p{Script=Han}/u;
+
 function terms(text) {
   const result = [];
-  const runs =
-    text
-      .normalize('NFKC')
-      .toLowerCase()
-      .match(/\p{Script=Han}+|\p{N}+(?:\.\p{N}+)+|(?:(?!\p{Script=Han})[\p{L}\p{N}\p{M}])+/gu) ||
-    [];
+  const runs = fold(text).match(tokenRuns) || [];
   for (const run of runs) {
-    if (/\p{Script=Han}/u.test(run)) {
+    if (isHan.test(run)) {
       // Include individual characters for short searches and adjacent pairs
       // to distinguish a phrase from the same characters far apart.
       let previous = '';
@@ -233,6 +231,61 @@ function layout(source, { before = '', after = '' } = {}) {
   return (source.layout = { value: parts.join('') + after, ranges });
 }
 
+// Record which folded words actually end at a chunk boundary. A substring
+// formed by cutting one word cannot become a new posting. When no one
+// chunk holds the full term, keep the shortest supporting chunk range.
+function wordLayout(source) {
+  const view = layout(source);
+  if (view.wordRanges) return view;
+  const { ranges, value } = view;
+  const parts = ranges.map(({ start, end }) => ({ start, end }));
+  let left = 0;
+  let right = 0;
+  for (const run of value.matchAll(tokenRuns)) {
+    if (isHan.test(run[0])) continue;
+    const start = run.index;
+    const end = start + run[0].length;
+    while (left < ranges.length && ranges[left].start <= start) left++;
+    const first = left - 1;
+    while (left < ranges.length && ranges[left].start < end) parts[left++].start = end;
+    while (right < ranges.length && ranges[right].end < end) {
+      if (ranges[right].end > start) parts[right].end = start;
+      right++;
+    }
+    if (first >= 0 && right > first && right < ranges.length && !stop.has(run[0]))
+      parts[first].bridge = { term: run[0], endPosition: right };
+  }
+  // An individual Han character remains a valid term even when the
+  // adjacent pair is split between two non-overlapping chunks.
+  for (let i = 0; i + 1 < ranges.length; i++) {
+    const edge = ranges[i].end;
+    if (edge !== ranges[i + 1].start) continue;
+    const a = previousChar(value, edge);
+    const b = nextChar(value, edge);
+    if (isHan.test(a) && isHan.test(b))
+      parts[i].bridge = { term: a + b, endPosition: i + 1 };
+  }
+  view.wordRanges = parts;
+  return view;
+}
+
+function indexedText(chunk, endPosition = chunk.position) {
+  const source = sourceOf(chunk);
+  if (!source || source.ranges.length === 1) return chunk.text;
+  const { wordRanges, value } = wordLayout(source);
+  return value.slice(wordRanges[chunk.position].start, wordRanges[endPosition].end);
+}
+
+function connected(chunks, index, source, endPosition) {
+  const start = chunks[index].position;
+  for (let offset = 1; offset <= endPosition - start; offset++) {
+    const next = chunks[index + offset];
+    if (!next || next.position !== start + offset || next.documentId !== chunks[index].documentId ||
+        sourceOf(next) !== source) return false;
+  }
+  return true;
+}
+
 // Match the smallest covering windows. Their start and end advance
 // monotonically. Each occurrence is satisfied by one or more whole chunks,
 // or by the smallest range of overlapping chunks that contains it.
@@ -352,16 +405,30 @@ const edges = new WeakMap();
 // postings contribute to the weighted coverage and sparse TF-IDF cosine.
 function retrievalIndex(chunks) {
   const postings = new Map();
+  const bridges = new Map();
+  const extra = new Map();
   const norms = new Float64Array(chunks.length);
   const idf = (frequency) => 1 + Math.log((chunks.length + 1) / (frequency + 1));
-  chunks.forEach(({ text }, index) => {
-    for (const [term, frequency] of termCounts(text)) {
+  chunks.forEach((chunk, index) => {
+    const counts = termCounts(indexedText(chunk));
+    const source = sourceOf(chunk);
+    if (source && source.ranges.length > 1) {
+      const bridge = wordLayout(source).wordRanges[chunk.position].bridge;
+      if (bridge && connected(chunks, index, source, bridge.endPosition)) {
+        const { term, endPosition } = bridge;
+        if (!bridges.has(term)) bridges.set(term, []);
+        bridges.get(term).push({ index, endPosition });
+        if (!counts.has(term)) extra.set(term, (extra.get(term) || 0) + 1);
+      }
+    }
+    for (const [term, frequency] of counts) {
       if (!postings.has(term)) postings.set(term, []);
       postings.get(term).push(index, 1 + Math.log(frequency));
     }
   });
-  for (const list of postings.values()) {
-    const rarity = idf(list.length / 2);
+  const rarityOf = (term) => idf((postings.get(term)?.length || 0) / 2 + (extra.get(term) || 0));
+  for (const [term, list] of postings) {
+    const rarity = rarityOf(term);
     for (let j = 0; j < list.length; j += 2) {
       const value = list[j + 1] * rarity;
       list[j + 1] = value;
@@ -377,7 +444,7 @@ function retrievalIndex(chunks) {
     let squared = 0;
     for (const token of tokens) {
       const list = postings.get(token) || [];
-      const weight = idf(list.length / 2);
+      const weight = rarityOf(token);
       total += weight;
       squared += weight * weight;
       for (let j = 0; j < list.length; j += 2) {
@@ -396,15 +463,16 @@ function retrievalIndex(chunks) {
     for (let i = 0; i < chunks.length; i++) {
       if (exact ? exact.singles.has(i) : overlap[i]) rank(i, overlap[i], dot[i], norms[i]);
     }
-    if (exact?.spans.length) {
+    const spans = exact ? exact.spans : tokens.flatMap((token) => bridges.get(token) || []);
+    if (spans.length) {
       const wanted = new Set(tokens);
-      for (const { index, endPosition } of exact.spans) {
+      for (const { index, endPosition } of spans) {
         const text = passageText(chunks[index], endPosition);
         let coverage = 0;
         let product = 0;
         let norm = 0;
-        for (const [term, frequency] of termCounts(text)) {
-          const weight = idf((postings.get(term)?.length || 0) / 2);
+        for (const [term, frequency] of termCounts(indexedText(chunks[index], endPosition))) {
+          const weight = rarityOf(term);
           const value = (1 + Math.log(frequency)) * weight;
           norm += value * value;
           if (wanted.has(term)) {
@@ -419,7 +487,7 @@ function retrievalIndex(chunks) {
       (a.endPosition ?? -1) - (b.endPosition ?? -1));
     return {
       total: matches.length,
-      hasRanges: Boolean(exact?.spans.length),
+      hasRanges: spans.length > 0,
       page(offset = 0, limit = 6) {
         if (
           !Number.isSafeInteger(offset) ||
@@ -431,11 +499,14 @@ function retrievalIndex(chunks) {
         return matches.slice(offset, offset + limit).map(({ index, ...metrics }) => {
           const { [SOURCE]: source, ...chunk } = chunks[index];
           const hit = { ...chunk, ...metrics };
-          if (source && exact && sourceOf(chunks[index])) {
-            const { value, ranges } = layout(source);
+          if (source && source.ranges.length > 1 && sourceOf(chunks[index])) {
+            const { value, ranges, wordRanges } = wordLayout(source);
+            const last = hit.endPosition ?? hit.position;
             const { start } = ranges[hit.position];
-            const { end } = ranges[hit.endPosition ?? hit.position];
+            const { end } = ranges[last];
             edges.set(hit, {
+              prefix: wordRanges[hit.position].start - start,
+              suffix: end - wordRanges[last].end,
               before: value.slice(Math.max(0, start - 3), start),
               after: value.slice(end, end + 3),
             });
@@ -496,8 +567,17 @@ function excerpts(query, hits, limit = 4) {
     const coverage = hit.lexical ?? 1;
     const relative = leader > 0 ? hit.score / leader : 1;
     if (!phrases.length && (coverage < 0.18 || relative < 0.44)) return;
-    for (const sentence of quoteCandidates(hit, phrases)) {
-      const found = new Set(terms(sentence));
+    const sentences = quoteCandidates(hit, phrases);
+    const bounds = edges.get(hit);
+    for (const [index, sentence] of sentences.entries()) {
+      let text = sentence;
+      if (!phrases.length && bounds && (bounds.prefix || bounds.suffix)) {
+        const folded = fold(sentence);
+        const start = index === 0 ? bounds.prefix : 0;
+        const end = index === sentences.length - 1 ? folded.length - bounds.suffix : folded.length;
+        text = folded.slice(start, Math.max(start, end));
+      }
+      const found = new Set(terms(text));
       const matches = [...wanted].filter((term) => found.has(term)).length;
       const singles = context ? [...han].filter((term) => found.has(term)).length : 0;
       if (!matches && !phrases.length && !(context && coverage >= 0.4 && singles >= 3)) continue;

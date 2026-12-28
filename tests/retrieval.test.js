@@ -290,3 +290,41 @@ test('a range is pageable and exported with all origins but no surrounding sourc
   assert.equal(out.passages[0].rank, 1);
   assert.ok(!JSON.stringify(out).includes('private tail'));
 });
+
+test('ordinary words survive cuts while partial words never become searchable', () => {
+  for (const [sample, query, wrong] of [
+    ['APIary', 'apiary', 'API'],
+    ['astronomy', 'astronomy', 'ronomy'],
+    ['ΟΔΟΣ', 'οδος', 'ΟΔΟ'],
+    ['试验ＡＰＩary观测', 'apiary', 'API'],
+    ['ﬀlight', 'fflight', 'light'],
+    ['衛星42.5千克', '42.5', '42 station'],
+  ]) {
+    for (let size = 1; size <= sample.length; size++) {
+      for (const overlap of [0, Math.floor(size / 2)]) {
+        const library = book(sample, size, overlap);
+        const hits = library.retrieve(query);
+        assert.ok(hits.length, sample + ' at ' + size);
+        assert.ok(hits.every((hit) => hit.lexical === 1 && sample.includes(hit.text)));
+        assert.ok(core.excerpts(query, hits).length);
+        assert.equal(library.search(wrong).total, 0, wrong + ' at ' + size);
+      }
+    }
+  }
+});
+
+test('unquoted ranges keep original source text and respect available neighbors', () => {
+  const source = 'Sky astronomy is visible.';
+  const chunks = core.splitPassages(source, 6);
+  const first = core.retrievalIndex(chunks).retrieve('astronomy')[0];
+  assert.deepEqual([first.position, first.endPosition], [0, 2]);
+  assert.equal(first.text, source.slice(0, 18).trim());
+  for (const pieces of [
+    chunks.slice(0, 2), chunks.slice(1), [chunks[0], chunks[2]],
+    chunks.map((piece, i) => ({ ...piece, documentId: i === 1 ? 'b' : 'a' })),
+    chunks.map((piece, i) => i === 1 ? { ...piece, text: 'edited' } : piece),
+  ]) {
+    assert.equal(core.retrievalIndex(pieces).search('astronomy').total, 0);
+  }
+  assert.equal(core.retrievalIndex(chunks).search('onomy').total, 0);
+});

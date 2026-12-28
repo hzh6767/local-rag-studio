@@ -36,6 +36,34 @@ const negatives = [
   ['first second', '"firstsecond"'],
 ];
 
+const words = [
+  ['astronomy', 'astronomy'],
+  ['APIary', 'apiary'],
+  ['中文ＡＰＩ接口', 'API'],
+  ['自动检索', '检索'],
+  ['𠮷野家', '𠮷野'],
+  ['ΟΔΟΣ', 'οδος'],
+  ['cafE\u0301', 'café'],
+  ['Réseau', 'RÉSEAU'],
+  ['ﬀlight', 'fflight'],
+  ['satellite42', 'satellite42'],
+  ['Москва', 'Москва'],
+];
+const fragments = [
+  ['APIary', 'API'],
+  ['tapi', 'api'],
+  ['𐐀API', 'api'],
+  ['API𐐀', 'api'],
+  ['stationary', 'station'],
+  ['日文ＡＰＩary操作', 'API'],
+  ['village', 'age'],
+  ['satellite42', 'satellite'],
+  ['satellite42', '42 station'],
+  ['42.0', '42 station'],
+  ['0.42', '42 station'],
+  ['2037.10', '2037 station'],
+];
+
 function count(examples, expected) {
   let cases = 0;
   let wrong = 0;
@@ -68,9 +96,13 @@ function count(examples, expected) {
   }
   return { cases, wrong, cited, failures };
 }
-const result = { positive: count(positives, true), negative: count(negatives, false) };
+const result = {
+  positive: count(positives, true), negative: count(negatives, false),
+  words: count(words, true), fragments: count(fragments, false),
+};
 console.log(JSON.stringify(result, null, 2));
 if (!process.argv[2] && (
-  result.positive.wrong || result.negative.wrong ||
+  result.positive.wrong || result.negative.wrong || result.words.wrong || result.fragments.wrong ||
+  result.words.cited !== result.words.cases || result.fragments.cited ||
   result.positive.cited !== result.positive.cases || result.negative.cited
 )) process.exitCode = 1;
