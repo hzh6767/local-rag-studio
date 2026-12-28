@@ -345,6 +345,62 @@ function exercise(width) {
   click('#review-list .compare');
   check($('#library-count').textContent.startsWith('2 of'), 'Inspect both kinds of text');
   fit();
+  // Keep every record searchable without creating an inspector per source.
+  click('[data-view="ask"]');
+  const reports = Array.from({ length: 96 }, (_, i) => ({
+    url: 'https://example.org/sky/' + i, source: 'manual', kind: 'search_result',
+    title: 'Star chart ' + (i + 1), result_id: 'Wb' + String(i).padStart(15, '0'),
+    snippet: i === 91 ? 'The heliometer measures the diameter of the Sun.' : 'Instrument record ' + i,
+  }));
+  paste(reports);
+  check(document.querySelectorAll('#docs .doc').length === 32, 'Bound the sidebar');
+  check(!$('#browse-library').hidden, 'Offer the complete library');
+  click('#browse-library');
+  check($('#filter-docs').value === '', 'Browse opens the unfiltered list');
+  check(document.querySelectorAll('#library-docs .doc').length === 32, 'Bound the library');
+  set('#filter-docs', 'star chart');
+  check($('#library-count').textContent.startsWith('96 of'), 'Filter all pages');
+  check($('#library-page').options.length === 3, 'Three pages');
+  const seen = new Set();
+  for (let page = 0; page < 3; page++) {
+    if (page) click('#library-next');
+    for (const el of document.querySelectorAll('#library-docs .doc strong:first-child')) {
+      if (el.textContent.startsWith('Star chart')) seen.add(el.textContent);
+    }
+    fit();
+  }
+  check(seen.size === 96, 'Page through all 96 distinct titles');
+  check($('#library-next').disabled && $('#library-page').value === '64', 'Last complete page');
+  click('#library-back');
+  click('#language');
+  check($('#library-page').value === '32', 'Keep library page on language change');
+  click('#language');
+  select('#library-page', '0');
+  check($('#library-back').disabled, 'Jump to first page');
+  set('#filter-docs', 'Wb000000000000091');
+  check($('#library-count').textContent.startsWith('1 of') && $('#library-pages').hidden, 'Locate across pages');
+  check(!$('#library-reset').hidden, 'Offer to clear the exact ID');
+  click('#library-reset');
+  check($('#library-reset').hidden && document.activeElement === $('#filter-docs'), 'Return to the full library');
+  check(Math.abs($('#library-back').getBoundingClientRect().top - $('#library-next').getBoundingClientRect().top) < 2,
+    'Keep the paging controls together on a narrow screen');
+  set('#filter-docs', 'missing label');
+  check($('#library-count').textContent.startsWith('0 of') && $('#library-pages').hidden, 'Empty filter');
+  click('[data-view="ask"]');
+  ask('"heliometer"');
+  click('#hits .context');
+  check($('#filter-docs').value === '' && $('#library-page').value === '64', 'Find a late source behind filters');
+  check($('#library-docs details[open]').textContent.includes('diameter of the Sun'), 'Open the right passage');
+  check(document.activeElement === $('#library-docs details[open] summary'), 'Give focus to the inspector');
+  click('#library-back');
+  click('#library-next');
+  check($('#library-docs details[open]').textContent.includes('diameter of the Sun'), 'Remember inspected passage');
+  set('#filter-docs', 'star chart');
+  select('#library-page', '64');
+  click('#library-docs .icon');
+  check($('#library-count').textContent.startsWith('95 of') && $('#library-page').value === '64',
+    'Preserve a later page when removing a record');
+  fit();
   return count;
 }
 

@@ -552,15 +552,47 @@
         font-size: 0.8rem;
         color: #adbfde;
       }
-      .doc[hidden] {
-        display: none;
+      #browse-library {
+        margin-top: 10px;
+        width: 100%;
       }
-      /* Keep the compact list above the search box at its real height.
-         An estimated first row can move a citation during a click. */
-      #docs .doc:nth-child(n + 9),
-      #library-docs .doc:nth-child(n + 13) {
-        content-visibility: auto;
-        contain-intrinsic-size: auto 92px;
+      .library-summary,
+      #library-pages:not([hidden]) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin: 8px 0;
+        scroll-margin-top: 10px;
+      }
+      .library-summary p {
+        margin: 0 auto 0 0;
+      }
+      #library-reset {
+        padding: 6px 10px;
+      }
+      #library-page {
+        width: auto;
+        font-variant-numeric: tabular-nums;
+      }
+      #library-continue {
+        margin-top: 14px;
+      }
+      @media (max-width: 440px) {
+        #library-pages:not([hidden]) {
+          display: grid;
+          grid-template-columns: auto minmax(0, 1fr) auto;
+          gap: 6px;
+        }
+        #library-pages .secondary {
+          padding-inline: 8px;
+          font-size: 0.85rem;
+          min-height: 42px;
+        }
+        #library-page {
+          min-width: 0;
+          padding-inline: 6px;
+        }
       }
       #web-status, #match-query {
         overflow-wrap: anywhere;
@@ -951,6 +983,7 @@
               </div>
             </details>
             <button class="jump secondary" type="button" data-jump="query" data-zh="前往搜索框">Go to search</button>
+            <button type="button" class="secondary" id="browse-library" hidden></button>
             <div class="docs" id="docs"></div>
           </aside>
           <section class="workspace">
@@ -958,7 +991,7 @@
               <h2 data-zh="搜索本地知识库">Ask your local knowledge base</h2>
               <div id="scope-label" class="field" hidden>
                 <label for="source-scope" data-zh="检索与评测范围">Search and evaluate in</label>
-                <select id="source-scope">
+                <select id="source-scope" autocomplete="off">
                   <option value="all" data-zh="全部来源">All sources</option>
                   <option value="local" data-zh="本地文档">Local documents</option>
                   <option value="snippet" data-zh="搜索摘要">Search snippets</option>
@@ -968,7 +1001,7 @@
               </div>
               <div class="field" id="channel-field" hidden>
                 <label for="channel-scope" data-zh="发现渠道">Discovery channel</label>
-                <select id="channel-scope">
+                <select id="channel-scope" autocomplete="off">
                   <option value="" data-zh="不限渠道">All channels</option>
                   <option value="feed" data-zh="订阅源">Feeds</option>
                   <option value="window" data-zh="分时段搜索">Date windows</option>
@@ -978,13 +1011,13 @@
               <div id="origin-controls" hidden>
                 <div class="field">
                   <label for="round-scope" data-zh="报告与检索轮次">Report and search round</label>
-                  <select id="round-scope">
+                  <select id="round-scope" autocomplete="off">
                     <option value="" data-zh="全部报告和轮次">All reports and rounds</option>
                   </select>
                 </div>
                 <div class="field">
                   <label for="change-scope" data-zh="与前几轮相比">Compared with earlier rounds</label>
-                  <select id="change-scope">
+                  <select id="change-scope" autocomplete="off">
                     <option value="" data-zh="全部记录">All observations</option>
                     <option value="new_url" data-zh="新网址">New URL</option>
                     <option value="new_evidence" data-zh="旧网址的新内容">Additional evidence</option>
@@ -1053,10 +1086,19 @@
           </p>
           <div class="field">
             <label for="filter-docs" data-zh="按标题、主机名、编号或来源位置筛选（例如 R2 #1、F1#2、D6）">Filter by title, host, ID or address (R2 #1, F1#2, D6)</label>
-            <input type="search" id="filter-docs" aria-controls="library-docs" />
+            <input type="search" id="filter-docs" autocomplete="off" aria-controls="library-docs" />
           </div>
-          <p id="library-count" class="small" role="status"></p>
+          <div class="library-summary">
+            <p id="library-count" class="small" role="status"></p>
+            <button class="secondary" type="button" id="library-reset" data-zh="清除筛选" hidden>Clear filter</button>
+          </div>
+          <div class="field" id="library-pages" hidden>
+            <button class="secondary" id="library-back" type="button" data-zh="上一页">Previous</button>
+            <select id="library-page" autocomplete="off" aria-controls="library-docs" aria-label="Source range" data-zh-aria-label="资料范围"></select>
+            <button class="secondary" id="library-next" type="button" data-zh="下一页">Next</button>
+          </div>
           <div class="docs" id="library-docs"></div>
+          <button class="secondary" type="button" id="library-continue" hidden data-zh="查看下一页资料">Next page of sources</button>
         </div>
       </section>
       <section class="view" id="view-review">
@@ -1085,12 +1127,12 @@
           <div id="review-filters">
             <div class="field">
               <label for="review-search" data-zh="标题、主机名或来源位置">Title, host or source address</label>
-              <input type="search" id="review-search" placeholder="M1#3, H1#4, R3/F1#2…" aria-controls="review-list" />
+              <input type="search" id="review-search" autocomplete="off" placeholder="M1#3, H1#4, R3/F1#2…" aria-controls="review-list" />
             </div>
             <button class="secondary" id="review-options" type="button" aria-expanded="false" aria-controls="review-kind review-reading review-evidence review-progress"></button>
             <div class="field">
               <label for="review-kind" data-zh="线索类型">Discovery channel</label>
-              <select id="review-kind">
+              <select id="review-kind" autocomplete="off">
                 <option value="" data-zh="全部线索">All channels</option>
                 <option value="headline" data-zh="发布方列表">Publisher lists</option>
                 <option value="sitemap" data-zh="站点地图">Sitemaps</option>
@@ -1103,7 +1145,7 @@
             </div>
             <div class="field" id="read-field" hidden>
               <label for="review-reading" data-zh="报告中的网页读取状态">Page status in report</label>
-              <select id="review-reading">
+              <select id="review-reading" autocomplete="off">
                 <option value="" data-zh="全部状态">All page states</option>
                 <option value="pending" data-zh="尚未读取">Pending</option>
                 <option value="deferred" data-zh="延后读取">Deferred</option>
@@ -1116,7 +1158,7 @@
             </div>
             <div class="field">
               <label for="review-evidence" data-zh="本库中同编号的资料">Local text for this result ID</label>
-              <select id="review-evidence">
+              <select id="review-evidence" autocomplete="off">
                 <option value="" data-zh="全部情况">Any availability</option>
                 <option value="none" data-zh="暂无文字">No text</option>
                 <option value="snippet" data-zh="只有搜索摘要">Snippets only</option>
@@ -1126,7 +1168,7 @@
             </div>
             <div class="field">
               <label for="review-progress" data-zh="个人复核进度">Your progress</label>
-              <select id="review-progress">
+              <select id="review-progress" autocomplete="off">
                 <option value="" data-zh="全部记录">All rows</option>
                 <option value="open" data-zh="待复核">Unchecked</option>
                 <option value="checked" data-zh="已复核">Checked</option>

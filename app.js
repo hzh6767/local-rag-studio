@@ -84,6 +84,7 @@
   };
   const index = new Map();
   const inspections = new Map();
+  const shelf = { size: 32, start: 0, selected: [], shown: [], ranges: new Map() };
   let library = core.retrievalIndex([]);
   let noticeTimer;
 
@@ -596,46 +597,86 @@
     return info;
   }
 
-  function compareInLibrary(resultId) {
+  function openLibrary(term = '') {
     const filter = $('#filter-docs');
-    filter.value = resultId;
+    filter.value = term;
     filterDocs();
     $('[data-view="library"]').click();
     filter.focus();
     filter.scrollIntoView({ block: 'center' });
   }
 
-  function filterDocs() {
+  function filterDocs(start = 0) {
     const term = $('#filter-docs').value.trim().normalize('NFKC').toLowerCase();
     const address = core.exactAddress(term);
-    const rows = $$('#library-docs .doc');
-    let visible = 0;
-    for (const row of rows) {
-      // A complete ID or row address is an exact lookup. A title containing
-      // the ID, or R2 #10, must not appear when comparing R2 #1.
-      row.hidden = address
-        ? !row.dataset.keys.split(' ').includes(address)
-        : !row.dataset.search.includes(term);
-      if (!row.hidden) visible++;
-    }
+    // Look through every record, even if its card isn't on the current page.
+    // A title containing R2 #10 must never pass the exact R2 #1 filter.
+    shelf.selected = term ? state.docs.filter((doc) => address
+      ? core.referenceKeys(doc.web).includes(address)
+      : indexedLabel(doc).includes(term)) : state.docs;
+    const visible = shelf.selected.length;
+    const total = state.docs.length;
+    $('#library-reset').hidden = !term;
     $('#library-count').textContent = t(
-      visible + ' of ' + rows.length + (rows.length === 1 ? ' source' : ' sources'),
-      '显示 ' + visible + ' 份，共 ' + rows.length + ' 份资料',
+      visible + ' of ' + total + (total === 1 ? ' source' : ' sources'),
+      '显示 ' + visible + ' 份，共 ' + total + ' 份资料',
     );
+    const select = $('#library-page');
+    const pages = [];
+    for (let i = 0; i < visible; i += shelf.size)
+      pages.push(new Option((i + 1) + '–' + Math.min(i + shelf.size, visible), String(i)));
+    select.replaceChildren(...pages);
+    renderLibrary(start);
+  }
+
+  function renderLibrary(start) {
+    const { selected, size } = shelf;
+    const last = Math.max(0, Math.ceil(selected.length / size) - 1) * size;
+    shelf.start = Math.min(last, Math.max(0, start));
+    $('#library-pages').hidden = selected.length <= size;
+    $('#library-page').value = String(shelf.start);
+    $('#library-back').disabled = !shelf.start;
+    $('#library-next').disabled = shelf.start === last;
+    $('#library-continue').hidden = shelf.start === last;
+    const page = selected.slice(shelf.start, shelf.start + size);
+    // A narrower filter often keeps the same first page. Keep its controls,
+    // selection and open passages in place when the cards haven't changed.
+    if (page.length && page.length === shelf.shown.length && page.every((doc, i) => doc === shelf.shown[i])) return;
+    for (const [id, viewer] of inspections) {
+      const range = viewer.current();
+      if (range) shelf.ranges.set(id, range);
+      else shelf.ranges.delete(id);
+    }
+    inspections.clear();
+    shelf.shown = page;
+    const box = $('#library-docs');
+    box.replaceChildren(...page.map((doc) => documentCard(doc, true)));
+    if (!selected.length) box.append(element('p', state.docs.length
+      ? t('No sources match this filter.', '没有符合条件的资料。')
+      : t('No documents indexed yet.', '还没有已索引的文档。'), 'empty'));
+  }
+
+  function inspectSource(hit) {
+    const i = state.docs.findIndex((doc) => doc.id === hit.documentId);
+    if (i === -1) return;
+    $('#filter-docs').value = '';
+    filterDocs(Math.floor(i / shelf.size) * shelf.size);
+    $('[data-view="library"]').click();
+    inspections.get(hit.documentId)?.inspect(hit.position, hit.endPosition);
   }
 
   // This list lives only in this tab and in explicit review downloads. It
   // never becomes a document or enters the workspace autosave channel.
   const review = { rows: [], selected: [], start: 0, pageSize: 16, status: () => '' };
   const reviewStates = new Map($$('#review-reading option').map((option) => [option.value, option]));
-  // A merged row is replaced, never edited except for its checkbox. Generate
-  // search labels lazily and let old labels go when the list changes.
-  let reviewTerms = new WeakMap();
-  function reviewLabel(row) {
-    let text = reviewTerms.get(row);
+  // Both sources and review rows get a new object when their metadata
+  // changes. Only a review checkbox can change in place.
+  let labelCache = new WeakMap();
+  function indexedLabel(row) {
+    let text = labelCache.get(row);
     if (text === undefined) {
-      text = searchLabels(row.name, row.source);
-      reviewTerms.set(row, text);
+      text = searchLabels(row.name, row.source || row.web);
+      labelCache.set(row, text);
     }
     return text;
   }
@@ -701,7 +742,7 @@
     body.append(element('div', t('In this library · ', '本地文档库 · ') + available, 'small availability'));
     if (local) {
       body.append(action(t('Compare indexed text', '对照已收录的文字'),
-        () => compareInLibrary(source.resultId), 'compare'));
+        () => openLibrary(source.resultId), 'compare'));
     }
     const label = element('label', undefined, 'review-toggle');
     const check = element('input');
@@ -743,7 +784,7 @@
       if (progress && row.checked !== (progress === 'checked')) return false;
       if (evidence && (byResult.get(row.source.resultId)?.kind || 'none') !== evidence) return false;
       if (address) return core.referenceKeys(row.source).includes(address);
-      return !term || reviewLabel(row).includes(term);
+      return !term || indexedLabel(row).includes(term);
     });
     const size = review.pageSize;
     const last = Math.max(0, Math.ceil(review.selected.length / size) - 1) * size;
@@ -861,9 +902,6 @@
       else content.textContent = '';
     });
     function inspect(position, endPosition) {
-      $('#filter-docs').value = '';
-      filterDocs();
-      $('[data-view="library"]').click();
       details.open = true;
       show(position, endPosition);
       summary.focus();
@@ -874,69 +912,74 @@
       details.open = true;
       show(...openedAt);
     }
-    controls.append(previous, counter, next);
-    details.append(summary, content, controls);
+    details.append(summary, content);
+    if (chunks.length > 1) {
+      controls.append(previous, counter, next);
+      details.append(controls);
+    }
     return details;
   }
 
-  function renderDocs(keepOpen = false) {
-    const previous = keepOpen ? new Map(inspections) : null;
-    inspections.clear();
-    for (const box of [$('#docs'), $('#library-docs')]) {
-      box.replaceChildren();
-      if (!state.docs.length) box.append(element('p', t('No documents indexed yet.', '还没有已索引的文档。'), 'empty'));
-      for (const doc of state.docs) {
-        const chunks = index.get(doc.id);
-        const row = element('div', undefined, 'doc');
-        const info = element('div');
-        info.append(
-          element('strong', doc.name),
-          element(
-            'span',
-            chunks.length +
-              t(chunks.length === 1 ? ' chunk · ' : ' chunks · ', ' 个片段 · ') +
-              doc.text.length.toLocaleString() +
-              t(' chars', ' 个字符'),
-          ),
-        );
-        if (box.id === 'library-docs') {
-          if (doc.web) row.dataset.result = doc.web.resultId.toLowerCase();
-          if (doc.web?.origin) {
-            row.dataset.batch = doc.web.origin.batch.toLowerCase();
-            row.dataset.address = positionLabel(doc.web.origin).toLowerCase();
-          }
-          row.dataset.keys = core.referenceKeys(doc.web).join(' ');
-          row.dataset.search = searchLabels(doc.name, doc.web);
-          if (doc.web) {
-            info.append(sourceInfo(doc.web));
-            if (doc.web.origin) {
-              const preview = doc.text.length > 300 ? doc.text.slice(0, 300) + '…' : doc.text;
-              info.append(element('p', preview, 'web-preview'));
-            }
-          }
-          if (chunks.length) {
-            const position = previous?.get(doc.id)?.current();
-            info.append(chunkViewer(doc.id, chunks, position));
-          }
-        } else if (doc.web) {
-          const hint = doc.web.origin ? ' · ' + positionLabel(doc.web.origin) : '';
-          info.append(element('span', labels[doc.web.kind] + hint + ' · ' + new URL(doc.web.url).host));
+  function documentCard(doc, full) {
+    const chunks = index.get(doc.id);
+    const row = element('div', undefined, 'doc');
+    const info = element('div');
+    info.append(
+      element('strong', doc.name),
+      element(
+        'span',
+        chunks.length +
+          t(chunks.length === 1 ? ' chunk · ' : ' chunks · ', ' 个片段 · ') +
+          doc.text.length.toLocaleString() +
+          t(' chars', ' 个字符'),
+      ),
+    );
+    if (full) {
+      if (doc.web) {
+        info.append(sourceInfo(doc.web));
+        if (doc.web.origin) {
+          const preview = doc.text.length > 300 ? doc.text.slice(0, 300) + '…' : doc.text;
+          info.append(element('p', preview, 'web-preview'));
         }
-        const remove = action(
-          t('Remove', '移除'),
-          () => {
-            state.docs = state.docs.filter((item) => item.id !== doc.id);
-            rebuild();
-            notice(t('Removed ', '已移除 · ') + doc.name);
-          },
-          'icon',
-        );
-        remove.setAttribute('aria-label', t('Remove ', '移除 ') + doc.name);
-        row.append(info, remove);
-        box.append(row);
       }
+      if (chunks.length) info.append(chunkViewer(doc.id, chunks, shelf.ranges.get(doc.id)));
+    } else if (doc.web) {
+      const hint = doc.web.origin ? ' · ' + positionLabel(doc.web.origin) : '';
+      info.append(element('span', labels[doc.web.kind] + hint + ' · ' + new URL(doc.web.url).host));
     }
-    filterDocs();
+    const remove = action(t('Remove', '移除'), () => {
+      const list = full ? '#library-docs' : '#docs';
+      const i = [...$(list).children].indexOf(row);
+      state.docs = state.docs.filter((item) => item.id !== doc.id);
+      rebuild();
+      const buttons = $$(list + ' .icon');
+      const fallback = full ? $('#filter-docs') : $('#file-input');
+      (buttons[Math.min(i, buttons.length - 1)] || fallback).focus();
+      notice(t('Removed ', '已移除 · ') + doc.name);
+    }, 'icon');
+    remove.setAttribute('aria-label', t('Remove ', '移除 ') + doc.name);
+    row.append(info, remove);
+    return row;
+  }
+
+  function renderDocs(keepOpen = false) {
+    shelf.shown = [];
+    if (!keepOpen) {
+      // Chunks may move after an edit or a change in retrieval settings.
+      shelf.ranges.clear();
+      inspections.clear();
+    }
+    const box = $('#docs');
+    box.replaceChildren();
+    if (!state.docs.length) box.append(element('p', t('No documents indexed yet.', '还没有已索引的文档。'), 'empty'));
+    const all = $('#browse-library');
+    all.hidden = state.docs.length <= shelf.size;
+    all.textContent = t(
+      'First ' + shelf.size + ' below · Browse all ' + state.docs.length,
+      '下方显示前 ' + shelf.size + ' 份 · 查看全部 ' + state.docs.length + ' 份',
+    );
+    for (const doc of state.docs.slice(0, shelf.size)) box.append(documentCard(doc, false));
+    filterDocs(shelf.start);
   }
 
   function evidenceText(hit, excerpts) {
@@ -1009,7 +1052,7 @@
         );
         const context = action(
           t('Inspect in library', '在文档库查看'),
-          () => inspections.get(hit.documentId)?.inspect(hit.position, hit.endPosition),
+          () => inspectSource(hit),
           'context',
         );
         article.append(
@@ -1030,7 +1073,7 @@
                 'Compare all ' + count + ' records for this URL in the library',
                 '在文档库对照此网址的全部 ' + count + ' 条记录',
               ),
-              () => compareInLibrary(hit.web.resultId),
+              () => openLibrary(hit.web.resultId),
               'compare',
             ));
           }
@@ -1250,7 +1293,23 @@
   $('#export-workspace').addEventListener('click', exportWorkspace);
   for (const selector of [scope, roundScope, changeScope, channelScope])
     selector.addEventListener('change', refreshIndex);
-  $('#filter-docs').addEventListener('input', filterDocs);
+  $('#filter-docs').addEventListener('input', () => filterDocs());
+  $('#browse-library').addEventListener('click', () => openLibrary());
+  $('#library-reset').addEventListener('click', () => openLibrary());
+  $('#library-page').addEventListener('change', (event) => renderLibrary(Number(event.target.value)));
+  $('#library-back').addEventListener('click', () => {
+    renderLibrary(shelf.start - shelf.size);
+    if ($('#library-back').disabled) $('#library-next').focus();
+  });
+  $('#library-next').addEventListener('click', () => {
+    renderLibrary(shelf.start + shelf.size);
+    if ($('#library-next').disabled) $('#library-back').focus();
+  });
+  $('#library-continue').addEventListener('click', () => {
+    renderLibrary(shelf.start + shelf.size);
+    $('#library-page').focus();
+    $('#library-pages').scrollIntoView({ block: 'start' });
+  });
   $('#import-web').addEventListener('click', () => $('#web-file').click());
   $('#add-web-text').addEventListener('click', () => importWeb($('#web-text').value));
   $('#web-file').addEventListener('change', (event) => {
@@ -1300,6 +1359,7 @@
   $('#run-eval').addEventListener('click', runEval);
   $$('.tab').forEach((tab) =>
     tab.addEventListener('click', () => {
+      $('#toast').classList.remove('show');
       $$('.tab').forEach((item) => {
         item.classList.toggle('active', item === tab);
         item.setAttribute('aria-pressed', String(item === tab));
@@ -1327,7 +1387,7 @@
     }
     $('#toast').classList.remove('show');
     languageLabels();
-    reviewTerms = new WeakMap();
+    labelCache = new WeakMap();
     refreshOrigins();
     renderReview(review.start, true);
     renderOverview();
