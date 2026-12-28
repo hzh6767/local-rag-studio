@@ -482,7 +482,7 @@
     );
   }
 
-  function chunkViewer(id, chunks) {
+  function chunkViewer(id, chunks, openedAt) {
     const details = element('details');
     const summary = element('summary', t('Inspect chunks', '查看片段'));
     const content = element('p', '', 'chunk-view');
@@ -502,7 +502,7 @@
       if (details.open) show(page);
       else content.textContent = '';
     });
-    inspections.set(id, (position) => {
+    function inspect(position) {
       $('#filter-docs').value = '';
       filterDocs();
       $('[data-view="library"]').click();
@@ -510,13 +510,19 @@
       show(position);
       summary.focus();
       summary.scrollIntoView({ block: 'center' });
-    });
+    }
+    inspections.set(id, { inspect, current: () => details.open ? page : undefined });
+    if (openedAt !== undefined) {
+      details.open = true;
+      show(openedAt);
+    }
     controls.append(previous, counter, next);
     details.append(summary, content, controls);
     return details;
   }
 
-  function renderDocs() {
+  function renderDocs(keepOpen = false) {
+    const previous = keepOpen ? new Map(inspections) : null;
     inspections.clear();
     for (const box of [$('#docs'), $('#library-docs')]) {
       box.replaceChildren();
@@ -561,7 +567,10 @@
               info.append(element('p', preview, 'web-preview'));
             }
           }
-          if (chunks.length) info.append(chunkViewer(doc.id, chunks));
+          if (chunks.length) {
+            const position = previous?.get(doc.id)?.current();
+            info.append(chunkViewer(doc.id, chunks, position));
+          }
         } else if (doc.web) {
           const hint = doc.web.origin ? ' · ' + positionLabel(doc.web.origin) : '';
           info.append(element('span', labels[doc.web.kind] + hint + ' · ' + new URL(doc.web.url).host));
@@ -640,7 +649,7 @@
         );
         const context = action(
           t('Inspect in library', '在文档库查看'),
-          () => inspections.get(hit.documentId)?.(hit.position),
+          () => inspections.get(hit.documentId)?.inspect(hit.position),
           'context',
         );
         article.append(
@@ -679,18 +688,36 @@
       if (next.disabled) previous.focus();
     };
     show(0);
-    return (rank, sentence) => {
-      if (offset !== 0) show(0);
-      const article = $('#evidence-' + rank);
+    function highlight(article, sentence) {
       $$('#hits mark[aria-current]').forEach((node) => node.removeAttribute('aria-current'));
       const selected = [...article.querySelectorAll('mark')].find(
         (mark) => mark.textContent === sentence,
       );
       selected?.setAttribute('aria-current', 'true');
-      article.focus();
-      (selected || article).scrollIntoView({ block: 'center' });
+      return selected || article;
+    }
+    return {
+      focus(rank, sentence) {
+        if (offset !== 0) show(0);
+        const article = $('#evidence-' + rank);
+        const target = highlight(article, sentence);
+        article.focus();
+        target.scrollIntoView({ block: 'center' });
+      },
+      relabel() {
+        const current = box.querySelector('mark[aria-current]');
+        const article = current?.closest('article').id;
+        const expanded = $$('#hits details[open]').map((el) => el.closest('article').id);
+        const scrollTop = box.scrollTop;
+        show(offset);
+        if (article) highlight($('#' + article), current.textContent);
+        for (const id of expanded) $('#' + id + ' details').open = true;
+        box.scrollTop = scrollTop;
+      },
     };
   }
+
+  let relabelResults;
 
   function answer(query) {
     const start = performance.now();
@@ -699,7 +726,7 @@
     const results = library.search(query, state.settings.lexicalWeight);
     const hits = results.page(0, state.settings.topK);
     const excerpts = core.excerpts(query, hits);
-    const focus = renderHits(results, excerpts);
+    const view = renderHits(results, excerpts);
     const download = $('#export-matches');
     download.disabled = results.total === 0;
     const settings = { ...state.settings };
@@ -712,6 +739,20 @@
         notice(t('Could not export matches. Try a smaller source selection.', '无法导出匹配结果，请缩小检索范围。'));
       }
     };
+    renderAnswer(hits, excerpts, view.focus);
+    const elapsed = Math.round(performance.now() - start);
+    const latency = () => {
+      $('#latency').textContent = elapsed + t(' ms', ' 毫秒');
+    };
+    latency();
+    relabelResults = () => {
+      view.relabel();
+      renderAnswer(hits, excerpts, view.focus);
+      latency();
+    };
+  }
+
+  function renderAnswer(hits, excerpts, focus) {
     const body = $('#answer');
     body.classList.toggle('empty', !excerpts.length);
     body.replaceChildren();
@@ -734,7 +775,6 @@
       p.append(citation);
       body.append(p);
     }
-    $('#latency').textContent = Math.round(performance.now() - start) + t(' ms', ' 毫秒');
   }
 
   function runEval() {
@@ -919,8 +959,9 @@
     languageLabels();
     refreshOrigins();
     renderOverview();
-    renderDocs();
-    refreshResults();
+    renderDocs(true);
+    relabelResults?.();
+    if (state.hasEvaluated) runEval();
     selectionCount();
   });
   languageLabels();
